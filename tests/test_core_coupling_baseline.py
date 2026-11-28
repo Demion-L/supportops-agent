@@ -7,8 +7,8 @@ adapter into ``hermes_capabilities.supportops`` and brought the targets to zero:
 * ``hermes_core`` imports no domain module and no domain model, and contains none of the
   domain vocabulary (``DOMAIN_VOCABULARY``), with a single documented residual (``classif``)
   that is owned by the core and tracked by an exact, tight ceiling.
-* The legacy core paths inside ``supportops_agent`` no longer exist, except three alias shims kept
-  for the Evaluation Framework until its owner migrates the imports.
+* The legacy core paths inside ``supportops_agent`` (including the former alias shims kept for the
+  Evaluation Framework, removed in the integration) no longer exist.
 """
 
 from __future__ import annotations
@@ -31,16 +31,9 @@ CLASSIF_CEILING = 10
 
 # Legacy paths that must be gone (their content lives in hermes_capabilities.supportops).
 REMOVED_LEGACY_PATHS = (
-    "supportops_agent/runtime/agent_state.py",
-    "supportops_agent/runtime/run_manager.py",
-    "supportops_agent/tools/executor.py",
+    "supportops_agent/runtime",
+    "supportops_agent/tools",
 )
-# Alias shims allowed to remain (Evaluation Framework imports; migration owner: Claude 3).
-ALIAS_SHIMS = {
-    "supportops_agent/runtime/agent.py": "hermes_capabilities.supportops.agent",
-    "supportops_agent/tools/definitions.py": "hermes_capabilities.supportops.tools",
-    "supportops_agent/tools/authorization.py": "hermes_capabilities.supportops.authorization",
-}
 
 
 def _core_files() -> list[Path]:
@@ -82,23 +75,12 @@ def test_legacy_core_adapters_are_removed():
         assert not (SRC / rel).exists(), f"{rel} must not exist (moved to hermes_capabilities.supportops)"
 
 
-def test_remaining_legacy_paths_are_pure_alias_shims():
-    for rel, target in ALIAS_SHIMS.items():
-        text = (SRC / rel).read_text(encoding="utf-8")
-        assert "sys.modules[__name__] = _impl" in text, rel
-        imported = {m for m in _imported_modules(SRC / rel) if m.split(".")[0] in DOMAIN_ROOTS}
-        assert imported == {"hermes_capabilities.supportops"}, f"{rel}: {sorted(imported)}"
-        assert target in text.replace("import", " ") or target.rsplit(".", 1)[1] in text, rel
-        assert len(text.splitlines()) <= 15, f"{rel} is not a thin shim"
-
-
 def test_domain_layer_does_not_depend_on_the_capability_package():
-    """Dependency direction: capability -> domain (never the other way, shims aside)."""
+    """Dependency direction: capability -> domain (never the other way)."""
 
     root = SRC / "supportops_agent"
-    shims = {SRC / rel for rel in ALIAS_SHIMS}
     for path in sorted(root.rglob("*.py")):
-        if path in shims or "__pycache__" in path.parts:
+        if "__pycache__" in path.parts:
             continue
         offending = {m for m in _imported_modules(path) if m.split(".")[0] == "hermes_capabilities"}
         assert not offending, f"{path.relative_to(SRC)} imports {sorted(offending)}"

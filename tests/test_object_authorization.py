@@ -7,6 +7,12 @@ Tool authorization (Gate) разрешает ИСПОЛЬЗОВАТЬ инстр
 неразличимы.
 """
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 import re
 
@@ -19,7 +25,6 @@ from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportTicket
 from hermes_capabilities.supportops.run_manager import AgentRunManager
 from hermes_capabilities.supportops.tools import (
-    TOOL_REGISTRY,
     GetOrderTrackingArguments,
     LookupCustomerArguments,
     LookupOrderArguments,
@@ -62,7 +67,7 @@ def dump(result) -> str:
 # ---------- INV-01/02: флаг и регистрация ----------
 
 def test_protected_tools_require_trusted_identity():
-    flagged = {n for n, d in TOOL_REGISTRY.items() if d.requires_trusted_identity}
+    flagged = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if ("trusted_customer_id" in d.trusted_params)}
     # M04/F-7 (AC2 clarification): create_support_case also needs trusted identity.
     assert flagged == {*PROTECTED, "check_refund_eligibility", "create_support_case"}
 
@@ -213,10 +218,10 @@ def test_identity_in_llm_arguments_is_rejected(name, args, field, monkeypatch):
     """extra=forbid: вызов отклоняется валидатором, handler не выполняется."""
 
     handler_calls = []
-    monkeypatch.setattr(TOOL_REGISTRY[name], "handler", lambda **kw: handler_calls.append(kw))
+    _tools = with_tool(SUPPORT_TOOLS, name, handler=lambda **kw: handler_calls.append(kw))
     item = _Call("c1", name, json.dumps({**args, field: FOREIGN_CUSTOMER}))
 
-    agent, llm_context, trace = _run_agent([item])
+    agent, llm_context, trace = _run_agent([item], tools=_tools)
 
     assert handler_calls == []  # защищённый handler не выполнялся
     assert agent.state.ticket.customer_id == OWNER  # trusted identity не изменилась
@@ -266,16 +271,16 @@ def test_executor_overrides_identity_injected_past_validation(name, args, monkey
     """Даже при обходе валидации LLM-значение не заменяет доверенную identity."""
 
     captured = {}
-    real_handler = TOOL_REGISTRY[name].handler
+    real_handler = SUPPORT_TOOLS_BY_NAME[name].handler
 
     def spy(**kwargs):
         captured.update(kwargs)
         return real_handler(**kwargs)
 
-    monkeypatch.setattr(TOOL_REGISTRY[name], "handler", spy)
+    _tools = with_tool(SUPPORT_TOOLS, name, handler=spy)
     call = _permissive_call(name, args, injected=FOREIGN_CUSTOMER)
 
-    res = execute_tool_call(call, support_agent_context(), trusted_customer_id=OWNER)
+    res = execute_tool_call(call, support_agent_context(), trusted_customer_id=OWNER, registry=tools_by_name(_tools))
 
     assert captured["trusted_customer_id"] == OWNER  # не FOREIGN_CUSTOMER из аргументов
     assert res.error is None
@@ -346,14 +351,14 @@ class _Client:
         self.responses = _Responses(responses)
 
 
-def _run_agent(function_calls, *, message="please help", customer_id=OWNER):
+def _run_agent(function_calls, *, message="please help", customer_id=OWNER, tools=SUPPORT_TOOLS):
     client = _Client(
         [
             _Response("r1", output=function_calls),
             _Response("r2", output_text="done"),
         ]
     )
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = SupportAgent(client, context=support_agent_context(), tools=tools)
     ticket = SupportTicket(ticket_id="t1", customer_id=customer_id, message=message)
     agent.run(ticket)
     llm_context = json.dumps(client.responses.calls[1], default=str)

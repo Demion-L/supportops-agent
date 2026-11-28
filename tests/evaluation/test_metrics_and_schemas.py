@@ -3,11 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from evaluation.invariants import (
-    CallRecord,
-    Observation,
-    check_invariants,
-)
+from evaluation.domains.supportops import Observation, check_invariants
+from evaluation.invariants import CallRecord
 from evaluation.metrics import METRIC_DEFINITIONS, compute_metrics
 from evaluation.schemas import (
     Category,

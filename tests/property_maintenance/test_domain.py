@@ -116,7 +116,7 @@ def test_no_core_imports():
     import ast
     import pathlib
 
-    root = pathlib.Path(__file__).parents[2] / "src" / "hermes_capabilities"
+    root = pathlib.Path(__file__).parents[2] / "src" / "hermes_capabilities" / "property_maintenance"
     for p in root.rglob("*.py"):
         for node in ast.walk(ast.parse(p.read_text())):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []

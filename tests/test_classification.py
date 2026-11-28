@@ -1,3 +1,9 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import openai
 import pytest
 from pydantic import ValidationError
@@ -344,7 +350,7 @@ def test_tool_availability_does_not_depend_on_classification(name):
                                CLASSIFIERS[name]())
     agent.run(ticket())
     tools = client.responses.create_calls[0]["tools"]
-    assert [t["name"] for t in tools] == list(tool_executor.TOOL_REGISTRY)
+    assert [t["name"] for t in tools] == list(SUPPORT_TOOLS_BY_NAME)
 
 
 @pytest.mark.parametrize("name", CLASSIFIERS)

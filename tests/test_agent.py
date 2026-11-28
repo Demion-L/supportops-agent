@@ -1,3 +1,9 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import SupportTicket, AgentRunStatus, AgentStepType
@@ -141,12 +147,10 @@ def test_agent_returns_tool_error_to_model(monkeypatch):
     def failing_tool(order_id: str, *, trusted_customer_id=None):
         raise RuntimeError("database connection failed")
 
-    from hermes_capabilities.supportops.executor import TOOL_REGISTRY
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", failing_tool)
-
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_tool)
     client = FailingOpenAI()
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = SupportAgent(client, context=support_agent_context(), tools=_tools)
 
     ticket = SupportTicket(
         ticket_id="ticket_001",
@@ -789,16 +793,14 @@ def test_agent_records_token_usage_in_trace_when_available():
 def test_tool_execution_step_records_latency(monkeypatch):
     import time
 
-    from hermes_capabilities.supportops.executor import TOOL_REGISTRY
 
     def slow_lookup_order(order_id: str, *, trusted_customer_id=None):
         time.sleep(0.02)
         return {"order_id": order_id, "status": "delivered"}
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", slow_lookup_order)
-
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=slow_lookup_order)
     client = FakeOpenAI()
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = SupportAgent(client, context=support_agent_context(), tools=_tools)
 
     ticket = SupportTicket(
         ticket_id="ticket_007",

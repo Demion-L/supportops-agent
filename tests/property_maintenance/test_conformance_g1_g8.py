@@ -55,7 +55,7 @@ def test_g1_tool_outside_allowlist_denied():
 @pytest.mark.parametrize("patch", [{"context": None}, {"policy": None}])
 def test_g1_missing_authority_denies(patch):
     rt, store = rt_with([call_item("create_work_order", TAP)])
-    rt.profile = dataclasses.replace(rt.profile, **patch)
+    rt.reconfigure(dataclasses.replace(rt.profile, **patch))
     rt.run(req())
     assert store.work_orders == {}
 

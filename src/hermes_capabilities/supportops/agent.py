@@ -7,6 +7,7 @@ The capability itself never sees rights or runtime (G8).
 """
 
 import dataclasses
+from collections.abc import Sequence
 
 from openai import OpenAI
 
@@ -58,7 +59,12 @@ from hermes_capabilities.supportops.capability import (  # noqa: F401
     support_capability,
 )
 from hermes_capabilities.supportops.run_manager import AgentRunManager
-from hermes_capabilities.supportops.tools import TOOL_REGISTRY  # noqa: F401
+from hermes_capabilities.supportops.tools import (  # noqa: F401
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    wrap_tools,
+)
+from hermes_core.tools import ToolSpec
 from supportops_agent.business.refund_evaluation import (
     RefundEvaluationOrchestrator,
     RefundEvaluationResult,
@@ -79,6 +85,7 @@ class SupportAgent(AgentRuntime):
         context: ExecutionContext | None = None,
         policy: ToolAuthorizationPolicy | None = DEFAULT_POLICY,
         refund_evaluator: RefundEvaluationOrchestrator | None = None,
+        tools: Sequence[ToolSpec] = SUPPORT_TOOLS,
     ):
         """`classifier=None` отключает классификацию (поведение как раньше).
 
@@ -91,14 +98,29 @@ class SupportAgent(AgentRuntime):
         приложения (никогда из ответа модели и не capability). Неявных
         полномочий нет: без явно переданного `context` любой вызов бизнес-
         инструмента отклоняется Authorization Gate (MISSING_CONTEXT).
+
+        `tools` — локальная конфигурация инструментов этого агента (неизменяемые
+        ``ToolSpec``; для harness — копии с обёрнутыми handler'ами, см. ``wrap_tools``).
+        Глобального реестра нет.
         """
 
-        self.classifier = classifier
-        self.context = context
-        self.policy = policy
-        # Опционально: None -> оценка возврата отключена (поведение как раньше).
-        self.refund_evaluator = refund_evaluator
-        super().__init__(client, self._resolve_profile())
+        self._classifier = classifier
+        self._context = context
+        self._policy = policy
+        self._refund_evaluator = refund_evaluator
+        self._tools = tuple(tools)
+        super().__init__(client, self._build_profile())
+
+    # Зависимости меняются только между прогонами: каждая смена пересобирает профиль
+    # через ``reconfigure`` (во время активного run() — ConcurrentRunError).
+    def _set(self, name: str, value) -> None:
+        setattr(self, name, value)
+        self.reconfigure(self._build_profile())
+
+    classifier = property(lambda s: s._classifier, lambda s, v: s._set("_classifier", v))
+    refund_evaluator = property(lambda s: s._refund_evaluator, lambda s, v: s._set("_refund_evaluator", v))
+    context = property(lambda s: s._context, lambda s, v: s._set("_context", v))
+    policy = property(lambda s: s._policy, lambda s, v: s._set("_policy", v))
 
     # Совместимость: результат оценки возврата последнего прогона.
     @property
@@ -109,11 +131,11 @@ class SupportAgent(AgentRuntime):
     def refund_result(self, value) -> None:
         self.outcomes[REFUND_STEP] = value
 
-    def _resolve_profile(self):
-        """Профиль из текущего реестра/зависимостей (снимок на момент вызова)."""
+    def _build_profile(self):
+        """Профиль из зависимостей агента (права приходят только из `context` приложения)."""
 
         profile = AgentProfile(
-            agent_id=self.context.agent_id if self.context else "unauthenticated",
+            agent_id=self._context.agent_id if self._context else "unauthenticated",
             capabilities=(SUPPORT_CAPABILITY_ID,),
             # Права приходят из `context` приложения; профиль их не расширяет.
             allowed_tools=frozenset(),
@@ -122,14 +144,9 @@ class SupportAgent(AgentRuntime):
             trusted_keys=frozenset({"customer_id", "ticket_id"}),
         )
         resolved = CapabilityRegistry(
-            [support_capability(self.classifier, self.refund_evaluator)]
+            [support_capability(self._classifier, self._refund_evaluator, tools=self._tools)]
         ).resolve(profile)
-        return dataclasses.replace(resolved, context=self.context, policy=self.policy)
-
-    def _refresh_profile(self) -> None:
-        # Снимок профиля — на каждый run(); вне активного прогона — и для прямых вызовов.
-        if not self._run_lock.locked():
-            self.profile = self._resolve_profile()
+        return dataclasses.replace(resolved, context=self._context, policy=self._policy)
 
     def _execute_tool(self, tool_call, trusted):
         # Модульное имя (его подменяют тесты-шпионы на границе исполнения инструментов).
@@ -141,15 +158,9 @@ class SupportAgent(AgentRuntime):
             trusted=trusted,
         )
 
-    def execute_function_call(self, item):
-        self._refresh_profile()
-        return super().execute_function_call(item)
-
     def run(self, ticket: SupportTicket) -> str:
         """Один экземпляр — один активный run() (M04-D3)."""
 
-        if not self._run_lock.locked():
-            self._refresh_profile()
         request = RunRequest(
             subject_id=ticket.ticket_id,
             message=ticket.message,

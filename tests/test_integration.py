@@ -1,3 +1,9 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import pytest
 
 from hermes_capabilities.supportops.agent import SupportAgent
@@ -204,13 +210,11 @@ def test_unknown_order_is_reported_back_to_customer_gracefully():
 
 
 def test_tool_outage_is_surfaced_to_customer_without_crashing_the_run(monkeypatch):
-    from hermes_capabilities.supportops.executor import TOOL_REGISTRY
 
     def failing_lookup_order(order_id: str, *, trusted_customer_id=None):
         raise RuntimeError("database connection failed")
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", failing_lookup_order)
-
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_lookup_order)
     client = ScriptedOpenAI(
         [
             FakeResponse(
@@ -232,7 +236,7 @@ def test_tool_outage_is_surfaced_to_customer_without_crashing_the_run(monkeypatc
             ),
         ]
     )
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = SupportAgent(client, context=support_agent_context(), tools=_tools)
 
     ticket = SupportTicket(
         ticket_id="ticket_tool_outage",

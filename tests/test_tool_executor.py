@@ -1,3 +1,9 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import pytest
 from pydantic import ValidationError
 
@@ -5,7 +11,6 @@ from hermes_capabilities.supportops.authorization import support_agent_context
 from hermes_capabilities.supportops.executor import (
     ToolCall,
     execute_tool_call,
-     TOOL_REGISTRY,
 )
 
 
@@ -145,8 +150,7 @@ def test_tool_execution_error_is_returned_as_result(monkeypatch):
     def failing_tool(order_id: str, *, trusted_customer_id=None):
         raise RuntimeError("database connection failed")
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", failing_tool)
-
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_tool)
     call = ToolCall(
         call_id="test_failing_order",
         name="lookup_order",
@@ -154,8 +158,7 @@ def test_tool_execution_error_is_returned_as_result(monkeypatch):
     )
 
     result = execute_tool_call(
-        call, support_agent_context(), trusted_customer_id="customer_001"
-    )
+        call, support_agent_context(), trusted_customer_id="customer_001", registry=tools_by_name(_tools))
 
     assert result.call_id == "test_failing_order"
     assert result.name == "lookup_order"

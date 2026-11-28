@@ -33,7 +33,7 @@ def go(message, calls=(), store=None, unit="U-101", resident="R-001", temp=10.0)
 
 
 def test_same_runtime_class_as_supportops():
-    from supportops_agent.runtime.agent import SupportAgent
+    from hermes_capabilities.supportops.agent import SupportAgent
 
     rt = build_runtime(FakeClient(), PropertyStore())
     assert type(rt) is AgentRuntime and issubclass(SupportAgent, AgentRuntime)

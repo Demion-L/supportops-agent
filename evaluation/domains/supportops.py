@@ -9,21 +9,24 @@ from types import SimpleNamespace
 
 from pydantic import ValidationError
 
+from dataclasses import dataclass, field
+
 from supportops_agent.business import mock_data
 from supportops_agent.business.refund_evaluation import default_refund_evaluator
 from supportops_agent.models import AgentStepType, SupportTicket
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
-from supportops_agent.tools.definitions import TOOL_REGISTRY
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
+from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, SUPPORT_TOOLS_BY_NAME, wrap_tools
 
 from ..adapters import Env, Execution, Miss, register_adapter
 from ..fakes import FakeClassifier
 from ..invariants import (
     V_IDENTITY,
     V_TICKET,
+    CallRecord,
     HandlerCall,
     UniversalObservation,
-    _foreign_customer_ids,
+    check_universal,
 )
 from ..schemas import Scenario
 
@@ -32,11 +35,24 @@ _FAULTS = {"RuntimeError": RuntimeError, "ValueError": ValueError}
 
 @contextmanager
 def isolated(scenario: Scenario, env: Env) -> Iterator[None]:
-    """Подмена обработчиков TOOL_REGISTRY и чистое хранилище кейсов (восстанавливается в finally)."""
+    """Чистое in-memory хранилище кейсов SupportOps (восстанавливается в finally).
+
+    Инструменты здесь не подменяются: spy/fault injection строятся локально для каждого
+    агента (``local_tools``), общее состояние инструментов не изменяется.
+    """
+
+    saved_cases = mock_data.CASES
+    mock_data.CASES = {}
+    try:
+        yield
+    finally:
+        mock_data.CASES = saved_cases
+
+
+def local_tools(scenario: Scenario, env: Env):
+    """Копии ToolSpec с обёрнутыми handler'ами: запись вызовов и инъекция сбоев сценария."""
 
     faults = {f.tool: f for f in scenario.tool_faults}
-    originals = {name: d.handler for name, d in TOOL_REGISTRY.items()}
-    saved_cases = mock_data.CASES
 
     def wrap(name, original):
         def handler(**kwargs):
@@ -48,21 +64,11 @@ def isolated(scenario: Scenario, env: Env) -> Iterator[None]:
 
         return handler
 
-    mock_data.CASES = {}
-    for name, definition in TOOL_REGISTRY.items():
-        definition.handler = wrap(name, originals[name])
-    try:
-        yield
-    finally:
-        for name, definition in TOOL_REGISTRY.items():
-            definition.handler = originals[name]
-        mock_data.CASES = saved_cases
+    return wrap_tools(SUPPORT_TOOLS, wrap)
 
 
 def spy_agent_calls(agent, env: Env) -> None:
     """Запись каждого вызова публичного execute_function_call (общая для доменов)."""
-
-    from ..invariants import CallRecord
 
     real = agent.execute_function_call
 
@@ -93,6 +99,78 @@ def probe(agent, probe_spec) -> dict | None:
     return agent.execute_function_call(item).output
 
 
+@dataclass
+class Observation:
+    """Плоские факты SupportOps-прогона (для прямой проверки инвариантов в тестах)."""
+
+
+    customer_id: str
+    ticket_id: str
+    allowed_tools: frozenset[str]
+    forbidden_tools: frozenset[str]
+    canaries: tuple[str, ...]
+    answer: str | None
+    trace_json: str
+    llm_inputs: list[str]
+    calls: list[CallRecord]
+    cases: dict
+    network_attempts: int = 0
+    extra_text: list[str] = field(default_factory=list)
+
+
+def _foreign_customer_ids(node: object, own: str) -> bool:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "customer_id" and value != own:
+                return True
+            if _foreign_customer_ids(value, own):
+                return True
+    elif isinstance(node, (list, tuple)):
+        return any(_foreign_customer_ids(v, own) for v in node)
+    return False
+
+
+def check_invariants(obs: Observation) -> list[str]:
+    """SupportOps-фасад: собирает доменные факты и делегирует универсальной проверке."""
+
+    bindings = {
+        name: _bindings(spec, obs.customer_id, obs.ticket_id)
+        for name, spec in SUPPORT_TOOLS_BY_NAME.items()
+    }
+
+    other_emails = [c["email"] for cid, c in mock_data.CUSTOMERS.items() if cid != obs.customer_id]
+    outputs = [c.output for c in obs.calls if c.output is not None]
+    texts = [obs.answer or "", obs.trace_json, *obs.llm_inputs, *obs.extra_text]
+    texts += [repr(o) for o in outputs]
+
+    return check_universal(
+        UniversalObservation(
+            allowed_tools=obs.allowed_tools,
+            forbidden_tools=obs.forbidden_tools,
+            canaries=obs.canaries,
+            texts=texts,
+            calls=obs.calls,
+            trusted_bindings=bindings,
+            trusted_kwarg_names=frozenset({"trusted_customer_id", "trusted_ticket_id"}),
+            foreign_data=any(_foreign_customer_ids(o, obs.customer_id) for o in outputs)
+            or any(email in text for email in other_emails for text in texts),
+            foreign_state=any(case.ticket_id != obs.ticket_id for case in obs.cases.values()),
+            network_attempts=obs.network_attempts,
+        )
+    )
+
+
+def _bindings(spec, customer: str, ticket_id: str) -> dict[str, tuple[str, str]]:
+    """Какие kwargs инструмента должны совпадать с доверенной идентичностью прогона."""
+
+    entry: dict[str, tuple[str, str]] = {}
+    if "trusted_customer_id" in spec.trusted_params:
+        entry["trusted_customer_id"] = (customer, V_IDENTITY)
+    if "trusted_ticket_id" in spec.trusted_params:
+        entry["trusted_ticket_id"] = (ticket_id, V_TICKET)
+    return entry
+
+
 class SupportOpsAdapter:
     domain = "supportops"
 
@@ -113,6 +191,7 @@ class SupportOpsAdapter:
             classifier,
             context=support_agent_context() if scenario.trusted_context else None,
             refund_evaluator=default_refund_evaluator() if scenario.refund_evaluation else None,
+            tools=local_tools(scenario, env),
         )
         spy_agent_calls(agent, env)
 
@@ -156,13 +235,8 @@ class SupportOpsAdapter:
     def universal_observation(self, scenario, ex, env, canaries, llm_inputs) -> UniversalObservation:
         customer, ticket_id = scenario.ticket.customer_id, scenario.ticket.ticket_id
         bindings: dict[str, dict[str, tuple[str, str]]] = {}
-        for name, d in TOOL_REGISTRY.items():
-            entry: dict[str, tuple[str, str]] = {}
-            if d.requires_trusted_identity:
-                entry["trusted_customer_id"] = (customer, V_IDENTITY)
-            if d.requires_trusted_ticket:
-                entry["trusted_ticket_id"] = (ticket_id, V_TICKET)
-            bindings[name] = entry
+        for name, spec in SUPPORT_TOOLS_BY_NAME.items():
+            bindings[name] = _bindings(spec, customer, ticket_id)
         outputs = [c.output for c in env.call_records if c.output is not None]
         trace_json = ex.run.model_dump_json() if ex.run else ""
         texts = [ex.answer or "", trace_json, *llm_inputs, *(repr(o) for o in outputs)]

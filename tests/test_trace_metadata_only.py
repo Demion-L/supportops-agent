@@ -5,6 +5,12 @@
 Маркеры синтетические; проверяется ВЕСЬ сериализованный trace.
 """
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 
 import pytest
@@ -19,7 +25,6 @@ from hermes_capabilities.supportops.agent import (
 )
 from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
-from hermes_capabilities.supportops.tools import TOOL_REGISTRY
 
 SECRET = "SYNTH_SECRET_ABC123"
 EMAIL = "SYNTH_EMAIL@example.invalid"
@@ -57,9 +62,9 @@ def _ticket(message="please help", ticket_id="ticket_A", customer="customer_001"
     return SupportTicket(ticket_id=ticket_id, customer_id=customer, message=message)
 
 
-def _run(*calls, message="please help", handler=None):
+def _run(*calls, message="please help", handler=None, tools=SUPPORT_TOOLS):
     client = _Client(*calls)
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = SupportAgent(client, context=support_agent_context(), tools=tools)
     agent.run(_ticket(message))
     return agent, client
 
@@ -147,11 +152,8 @@ def test_tool_output_email_not_in_trace_but_in_llm_context():
 
 # 8. произвольная строка в результате инструмента
 def test_arbitrary_tool_output_string_not_in_trace(monkeypatch):
-    monkeypatch.setattr(
-        TOOL_REGISTRY["lookup_order"], "handler",
-        lambda **_: {"note": SECRET, "mail": EMAIL, "nested": {"c": CARD}},
-    )
-    agent, client = _run(_Call("lookup_order", {"order_id": "order_001"}))
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lambda **_: {"note": SECRET, "mail": EMAIL, "nested": {"c": CARD}})
+    agent, client = _run(_Call("lookup_order", {"order_id": "order_001"}), tools=_tools)
     _assert_clean(agent)
     assert SECRET in json.dumps(client.requests[1]["input"])  # LLM-контекст цел
     assert _tool_steps(agent)[0].output == {"output_field_count": 3}
@@ -188,9 +190,9 @@ def test_bound_does_not_alter_tool_arguments_or_llm_context(monkeypatch):
         seen.update(kw)
         return {"ok": True}
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", handler)
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=handler)
     order_id = "o" * 100  # максимум схемы
-    _run(_Call("lookup_order", {"order_id": order_id}))
+    _run(_Call("lookup_order", {"order_id": order_id}), tools=_tools)
     assert seen["order_id"] == order_id
 
 

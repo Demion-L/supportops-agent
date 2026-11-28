@@ -136,7 +136,7 @@ class PropertyMaintenanceAdapter:
         runtime = build_runtime(client, store, wrap, **over)
         if not scenario.trusted_context:
             # Как у SupportOps: отсутствие полномочий моделируется заменой контекста ядра (harness-only).
-            runtime.profile = dataclasses.replace(runtime.profile, context=None)
+            runtime.reconfigure(dataclasses.replace(runtime.profile, context=None))
         spy_agent_calls(runtime, env)
 
         r = scenario.request

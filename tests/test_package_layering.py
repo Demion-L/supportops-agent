@@ -1,6 +1,6 @@
 """Архитектурные границы пакета supportops_agent (статическая проверка импортов).
 
-Слои (зависимость только вниз): models <- classification <- business <- tools <- runtime.
+Слои (зависимость только вниз): models <- classification <- business.
 Циклы между подпакетами и импорт service-слоя из агентного ядра запрещены.
 """
 
@@ -10,7 +10,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "supportops_agent"
-LAYERS = ["models", "classification", "business", "tools", "runtime"]  # снизу вверх
+LAYERS = ["models", "classification", "business"]  # снизу вверх
 
 
 def _layer(module: str) -> str | None:
@@ -33,7 +33,7 @@ def _imports(path: Path) -> set[str]:
 
 def _files() -> list[Path]:
     files = sorted(p for p in ROOT.rglob("*.py") if "__pycache__" not in p.parts)
-    assert len(files) > 10
+    assert len(files) >= 8
     return files
 
 

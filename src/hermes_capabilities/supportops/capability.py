@@ -6,6 +6,7 @@ the core only through ``hermes_core`` contracts (``Capability``, ``PreStep``, ``
 """
 
 import re
+from collections.abc import Sequence
 
 from hermes_core.contracts import (
     Capability,
@@ -15,11 +16,12 @@ from hermes_core.contracts import (
     RunRequest,
 )
 from hermes_core.executor import safe_diagnostic_type
+from hermes_core.tools import ToolSpec
 from hermes_core.runtime import UNKNOWN_TOOL_LABEL, _failure_code as _core_failure_code
 from hermes_core.trace import AgentStepType
 from hermes_core.tracing import safe_usage as _safe_usage
 
-from hermes_capabilities.supportops.tools import TOOL_REGISTRY
+from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, SUPPORT_TOOLS_BY_NAME
 from supportops_agent.business.policy import PolicyDecisionType
 from supportops_agent.business.refund_evaluation import (
     RefundEvaluationOrchestrator,
@@ -165,7 +167,7 @@ def _policy_decision_diagnostics(result) -> dict[str, object]:
 def _safe_tool_label(name) -> str:
     """Имя инструмента для trace: только ключ реестра, иначе фиксированная метка."""
 
-    if type(name) is str and name in TOOL_REGISTRY:
+    if type(name) is str and name in SUPPORT_TOOLS_BY_NAME:
         return name
     return UNKNOWN_TOOL_LABEL
 
@@ -318,8 +320,13 @@ def _trace_vocabulary(evaluator) -> dict[str, frozenset[str]]:
 
 
 def support_capability(
-    classifier: TicketClassifier | None, refund_evaluator: RefundEvaluationOrchestrator | None
+    classifier: TicketClassifier | None,
+    refund_evaluator: RefundEvaluationOrchestrator | None,
+    *,
+    tools: Sequence[ToolSpec] = SUPPORT_TOOLS,
 ) -> Capability:
+    """``tools`` — локальная конфигурация инструментов (по умолчанию неизменяемые SupportOps)."""
+
     steps = []
     if classifier is not None:
         steps.append(ClassificationStep(classifier))
@@ -327,7 +334,7 @@ def support_capability(
         steps.append(RefundEvaluationStep(refund_evaluator))
     return Capability(
         id=SUPPORT_CAPABILITY_ID,
-        tools=tuple(d.to_spec() for d in TOOL_REGISTRY.values()),
+        tools=tuple(tools),
         pre_steps=tuple(steps),
         composer=RefundComposer() if refund_evaluator is not None else None,
         trace_vocabulary=_trace_vocabulary(refund_evaluator),
