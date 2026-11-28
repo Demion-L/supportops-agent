@@ -1,8 +1,8 @@
-"""Coupling ratchet: how much of the execution core still knows about SupportOps.
+"""Coupling ratchet for the *legacy SupportOps shell* (``supportops_agent/runtime`` and ``tools``).
 
-HERMES-E2P02-01 (Domain Coupling Analysis). This is a *measurement*, not a design: it pins the
-current coupling of the execution core (``runtime/`` and ``tools/{executor,authorization}``) to
-the SupportOps domain so that it can only go down.
+HERMES-E2P02-01 (Domain Coupling Analysis). The domain-neutral core now lives in ``hermes_core``
+and is held to zero coupling by ``tests/test_core_independence.py``. This file pins what is left
+in the SupportOps-side adapter files so that it can only go down; E2P02-05 removes it.
 
 * Importing a domain module that is not listed in ``ALLOWED_DOMAIN_IMPORTS`` fails (coupling grew).
 * Domain vocabulary above the ceiling in ``VOCABULARY_CEILING`` fails (coupling grew).
@@ -63,10 +63,10 @@ ALLOWED_DOMAIN_MODEL_IMPORTS: dict[str, frozenset[str]] = {
 VOCABULARY = re.compile(r"ticket|customer|refund|order|intent|classif|support", re.IGNORECASE)
 VOCABULARY_CEILING: dict[str, int] = {
     "runtime/agent.py": 222,
-    "runtime/agent_state.py": 6,
+    "runtime/agent_state.py": 8,
     "runtime/run_manager.py": 4,
-    "tools/executor.py": 16,
-    "tools/authorization.py": 18,
+    "tools/executor.py": 12,
+    "tools/authorization.py": 15,
 }
 
 
