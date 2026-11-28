@@ -1,12 +1,11 @@
-"""In-progress state for a single agent run."""
+"""In-progress state for a single agent run (SupportOps view: the request payload is the ticket)."""
 
-from dataclasses import dataclass
+from hermes_core.runtime import AgentState as _CoreAgentState
 
 from supportops_agent.models import SupportTicket
 
 
-@dataclass
-class AgentState:
-    ticket: SupportTicket
-    response: object
-    step_count: int = 0
+class AgentState(_CoreAgentState):
+    @property
+    def ticket(self) -> SupportTicket:
+        return self.request.payload

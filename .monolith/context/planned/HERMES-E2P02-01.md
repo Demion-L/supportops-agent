@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P02-01 — Domain Coupling Analysis
 
 **Phase:** E2-Phase 02 — Modular Execution Core ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** DONE (не закоммичено)
+**Status:** DONE — выполнено и интегрировано в main (`55d8d38`)
 **Owner session:** Клод 1
 **Plan:** `docs/hermes/phase02/PHASE-02-PLAN.md` (§3 контракты, §4 граф, §6 HX-1)
 
