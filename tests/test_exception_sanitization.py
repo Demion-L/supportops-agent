@@ -11,16 +11,16 @@ import json
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import (
+from hermes_capabilities.supportops.agent import (
     CLASSIFICATION_FAILURE_RESPONSE,
     SupportAgent,
     _failure_code,
 )
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.classification import ClassificationError
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
-from supportops_agent.tools.definitions import TOOL_REGISTRY
-from supportops_agent.tools.executor import INVALID_ARGUMENTS_CODE, SAFE_ERROR_CODES
+from hermes_capabilities.supportops.tools import TOOL_REGISTRY
+from hermes_capabilities.supportops.executor import INVALID_ARGUMENTS_CODE, SAFE_ERROR_CODES
 
 PII = "customer_email=private@example.test"
 SECRET = "secret_customer_data"

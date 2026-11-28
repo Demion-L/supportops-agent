@@ -1,47 +1,10 @@
-"""Tool Authorization Gate (implementation: ``hermes_core.authorization``).
+"""Deprecated import path, kept only for the Evaluation Framework (migration owner: Claude 3).
 
-This module keeps the SupportOps agent's fixed configuration; the gate itself is domain-neutral.
+Alias of ``hermes_capabilities.supportops.authorization`` (same module object). Remove after migration.
 """
 
-from hermes_core.authorization import (  # noqa: F401
-    DEFAULT_POLICY,
-    AllowListPolicy,
-    AuthorizationDecision,
-    AuthorizationReason,
-    AuthorizationResult,
-    ExecutionContext,
-    ToolAuthorizationPolicy,
-)
+import sys
 
-__all__ = [
-    "AuthorizationDecision",
-    "AuthorizationReason",
-    "AuthorizationResult",
-    "AllowListPolicy",
-    "DEFAULT_POLICY",
-    "ExecutionContext",
-    "SUPPORT_AGENT_ALLOWED_TOOLS",
-    "ToolAuthorizationPolicy",
-    "support_agent_context",
-]
+from hermes_capabilities.supportops import authorization as _impl
 
-SUPPORT_AGENT_ID = "support_agent"
-
-# Fixed configuration; no write/high-risk tools beyond case creation.
-SUPPORT_AGENT_ALLOWED_TOOLS: frozenset[str] = frozenset(
-    {
-        "lookup_order",
-        "lookup_customer",
-        "get_order_tracking",
-        "check_refund_eligibility",
-        "create_support_case",
-    }
-)
-
-
-def support_agent_context() -> ExecutionContext:
-    """Trusted context of the Support Agent (call from application code)."""
-
-    return ExecutionContext(
-        agent_id=SUPPORT_AGENT_ID, allowed_tools=SUPPORT_AGENT_ALLOWED_TOOLS
-    )
+sys.modules[__name__] = _impl

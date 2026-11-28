@@ -10,8 +10,8 @@ import json
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.classification import ClassificationError
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
 

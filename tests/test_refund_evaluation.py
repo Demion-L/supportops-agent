@@ -7,8 +7,8 @@ from datetime import date
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
 from supportops_agent.classification import (
     ClassificationContext,
     ClassificationEntities,
@@ -24,7 +24,7 @@ from supportops_agent.business.refund_evaluation import (
     RefundEvaluationStatus as S,
 )
 from supportops_agent.business.refund_facts import FactsProviderError, VerifiedRefundFactsProvider
-from supportops_agent.tools.definitions import TOOL_REGISTRY
+from hermes_capabilities.supportops.tools import TOOL_REGISTRY
 
 TODAY = mock_data.BUSINESS_DATE
 

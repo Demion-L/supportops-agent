@@ -16,12 +16,12 @@ from hermes_core.executor import (  # noqa: F401
     safe_diagnostic_type,
 )
 
-from supportops_agent.tools.authorization import (
+from hermes_capabilities.supportops.authorization import (
     DEFAULT_POLICY,
     ExecutionContext,
     ToolAuthorizationPolicy,
 )
-from supportops_agent.tools.definitions import TOOL_REGISTRY
+from hermes_capabilities.supportops.tools import TOOL_REGISTRY
 
 __all__ = [
     "INVALID_ARGUMENTS_CODE",

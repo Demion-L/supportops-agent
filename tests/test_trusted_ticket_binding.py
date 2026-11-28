@@ -11,11 +11,11 @@ from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
 from supportops_agent.business import support_tools
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportCase, SupportTicket
-from supportops_agent.tools.definitions import TOOL_REGISTRY, get_llm_tool_schemas
-from supportops_agent.tools.executor import ToolCall, execute_tool_call
+from hermes_capabilities.supportops.tools import TOOL_REGISTRY, get_llm_tool_schemas
+from hermes_capabilities.supportops.executor import ToolCall, execute_tool_call
 from supportops_agent.business.support_tools import create_support_case
 
 CUSTOMER = "customer_001"
@@ -336,7 +336,7 @@ def test_trusted_ticket_not_delivered_to_other_tools(monkeypatch):
 
 
 def test_authorization_gate_still_runs_before_handler(spy):
-    from supportops_agent.tools.authorization import ExecutionContext
+    from hermes_capabilities.supportops.authorization import ExecutionContext
 
     result = execute_tool_call(
         ToolCall(
