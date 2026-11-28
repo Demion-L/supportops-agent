@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P02-05 — SupportOps Capability Extraction
 
 **Phase:** E2-Phase 02 — Modular Execution Core ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** DONE — извлечение выполнено (Клод 2), интегрировано в `e2/phase02-integration`; в `main` не влито
+**Status:** COMPLETED — интегрировано в main (Phase 02 closure); см. `docs/hermes/phase02/PHASE-02-VALIDATION.md`
 **Owner session:** Клод 2
 **Plan:** `docs/hermes/phase02/PHASE-02-PLAN.md` (§3 контракты, §4 граф, §6 HX-1)
 
