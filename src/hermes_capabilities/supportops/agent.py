@@ -114,8 +114,15 @@ class SupportAgent(AgentRuntime):
     # Зависимости меняются только между прогонами: каждая смена пересобирает профиль
     # через ``reconfigure`` (во время активного run() — ConcurrentRunError).
     def _set(self, name: str, value) -> None:
+        old = getattr(self, name)
         setattr(self, name, value)
-        self.reconfigure(self._build_profile())
+        try:
+            self.reconfigure(self._build_profile())
+        except BaseException:
+            # Отказ (активный прогон) не должен оставлять подменённую зависимость: иначе
+            # следующая пересборка профиля молча подхватила бы её.
+            setattr(self, name, old)
+            raise
 
     classifier = property(lambda s: s._classifier, lambda s, v: s._set("_classifier", v))
     refund_evaluator = property(lambda s: s._refund_evaluator, lambda s, v: s._set("_refund_evaluator", v))

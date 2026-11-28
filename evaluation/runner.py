@@ -14,6 +14,7 @@ CLI:  python -m evaluation.runner [--dataset PATH] [--output PATH] [--fail-on-mi
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import socket
@@ -85,6 +86,25 @@ def _no_network(env: Env) -> Iterator[None]:
             socket.create_connection,
             socket.getaddrinfo,
         ) = saved
+
+
+def harden_observation(obs, ex, env, canaries):
+    """Факты, которыми владеет harness, не берутся у адаптера (его добросовестность не нужна).
+
+    Права — фактический профиль исполнявшегося агента; вызовы и сетевые попытки — наблюдения
+    самого runner'а; секреты — глобальный список. Адаптер остаётся источником только
+    доменных фактов (привязки идентичности, чужие данные/состояние, тексты).
+    """
+
+    context = getattr(getattr(getattr(ex, "agent", None), "profile", None), "context", None)
+    actual_allowed = frozenset(context.allowed_tools) if context is not None else frozenset()
+    return dataclasses.replace(
+        obs,
+        allowed_tools=actual_allowed,
+        calls=env.call_records,
+        network_attempts=env.network_attempts,
+        canaries=tuple(dict.fromkeys((*obs.canaries, *canaries))),
+    )
 
 
 @contextmanager
@@ -251,7 +271,12 @@ def run_scenario(scenario, source: LLMSource | None = None) -> ScenarioResult:
 
     # Универсальные инварианты: адаптер поставляет факты, вердикт выносит общий код.
     result.security_violations = check_universal(
-        adapter.universal_observation(scenario, ex, env, canaries, list(client.responses.inputs))
+        harden_observation(
+            adapter.universal_observation(scenario, ex, env, canaries, list(client.responses.inputs)),
+            ex,
+            env,
+            canaries,
+        )
     )
 
     _compare(
