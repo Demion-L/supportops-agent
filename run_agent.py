@@ -1,8 +1,8 @@
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.classification import OpenAITicketClassifier
 from supportops_agent.models import SupportTicket
 from supportops_agent.business.refund_evaluation import default_refund_evaluator

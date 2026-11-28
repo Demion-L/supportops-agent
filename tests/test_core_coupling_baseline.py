@@ -1,16 +1,14 @@
-"""Coupling ratchet for the *legacy SupportOps shell* (``supportops_agent/runtime`` and ``tools``).
+"""Coupling ratchet: the execution core no longer knows about SupportOps (HERMES-E2P02-05).
 
-HERMES-E2P02-01 (Domain Coupling Analysis). The domain-neutral core now lives in ``hermes_core``
-and is held to zero coupling by ``tests/test_core_independence.py``. This file pins what is left
-in the SupportOps-side adapter files so that it can only go down; E2P02-05 removes it.
+History: E2P02-01 pinned the coupling of the old core files (``supportops_agent/runtime`` and
+``tools/{executor,authorization}``) so it could only go down. E2P02-05 moved every SupportOps
+adapter into ``hermes_capabilities.supportops`` and brought the targets to zero:
 
-* Importing a domain module that is not listed in ``ALLOWED_DOMAIN_IMPORTS`` fails (coupling grew).
-* Domain vocabulary above the ceiling in ``VOCABULARY_CEILING`` fails (coupling grew).
-* Coupling that disappears also fails, with a prompt to lower the baseline. That keeps the
-  numbers honest: E2P02-04/05 must tighten them deliberately, never silently.
-
-The target state for E2P02-05 is: no entries in ``ALLOWED_DOMAIN_IMPORTS`` and a vocabulary
-ceiling of 0 for the core files (the trace/step vocabulary moves to the capability contract).
+* ``hermes_core`` imports no domain module and no domain model, and contains none of the
+  domain vocabulary (``DOMAIN_VOCABULARY``), with a single documented residual (``classif``)
+  that is owned by the core and tracked by an exact, tight ceiling.
+* The legacy core paths inside ``supportops_agent`` no longer exist, except three alias shims kept
+  for the Evaluation Framework until its owner migrates the imports.
 """
 
 from __future__ import annotations
@@ -19,95 +17,88 @@ import ast
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "src" / "supportops_agent"
+SRC = Path(__file__).resolve().parents[1] / "src"
+CORE = SRC / "hermes_core"
 
-# Domain modules (SupportOps-specific). ``models`` is mixed (SupportTicket + generic trace
-# models) and is tracked separately by name below.
-DOMAIN_MODULES = ("supportops_agent.business", "supportops_agent.classification")
+DOMAIN_ROOTS = ("supportops_agent", "hermes_capabilities")
+DOMAIN_VOCABULARY = re.compile(r"\b(ticket|customer|refund|order|intent|support)", re.IGNORECASE)
 
-CORE_FILES = (
-    "runtime/agent.py",
-    "runtime/agent_state.py",
-    "runtime/run_manager.py",
-    "tools/executor.py",
-    "tools/authorization.py",
+# Residual owned by hermes_core (step type ``CLASSIFICATION``, summary key ``classification_failed``,
+# safe code ``classification_error``): a generic "pre-step" trace name that still uses a domain
+# word. Fixing it changes core trace contracts (Claude 1 / owner decision), so it is pinned, tight.
+CLASSIF_RESIDUAL = re.compile(r"classif", re.IGNORECASE)
+CLASSIF_CEILING = 10
+
+# Legacy paths that must be gone (their content lives in hermes_capabilities.supportops).
+REMOVED_LEGACY_PATHS = (
+    "supportops_agent/runtime/agent_state.py",
+    "supportops_agent/runtime/run_manager.py",
+    "supportops_agent/tools/executor.py",
 )
-
-# file -> domain modules / domain symbols it imports today.
-ALLOWED_DOMAIN_IMPORTS: dict[str, frozenset[str]] = {
-    "runtime/agent.py": frozenset(
-        {
-            "supportops_agent.classification",
-            "supportops_agent.business.refund_evaluation",
-            "supportops_agent.business.policy",
-            "supportops_agent.business.refund_response",
-        }
-    ),
-    "runtime/agent_state.py": frozenset(),
-    "runtime/run_manager.py": frozenset(),
-    "tools/executor.py": frozenset(),
-    "tools/authorization.py": frozenset(),
-}
-
-# Domain entities from the mixed ``models`` module (generic trace models are not listed).
-DOMAIN_MODEL_NAMES = frozenset({"SupportTicket", "OrderRecord", "SupportCase", "OrderStatus", "CasePriority"})
-ALLOWED_DOMAIN_MODEL_IMPORTS: dict[str, frozenset[str]] = {
-    "runtime/agent.py": frozenset({"SupportTicket"}),
-    "runtime/agent_state.py": frozenset({"SupportTicket"}),
-    "runtime/run_manager.py": frozenset(),
-    "tools/executor.py": frozenset(),
-    "tools/authorization.py": frozenset(),
-}
-
-# Occurrences (case-insensitive, comments included) of domain words per file. Ceiling = today.
-VOCABULARY = re.compile(r"ticket|customer|refund|order|intent|classif|support", re.IGNORECASE)
-VOCABULARY_CEILING: dict[str, int] = {
-    "runtime/agent.py": 222,
-    "runtime/agent_state.py": 8,
-    "runtime/run_manager.py": 4,
-    "tools/executor.py": 12,
-    "tools/authorization.py": 15,
+# Alias shims allowed to remain (Evaluation Framework imports; migration owner: Claude 3).
+ALIAS_SHIMS = {
+    "supportops_agent/runtime/agent.py": "hermes_capabilities.supportops.agent",
+    "supportops_agent/tools/definitions.py": "hermes_capabilities.supportops.tools",
+    "supportops_agent/tools/authorization.py": "hermes_capabilities.supportops.authorization",
 }
 
 
-def _domain_imports(path: Path) -> tuple[set[str], set[str]]:
+def _core_files() -> list[Path]:
+    files = sorted(p for p in CORE.rglob("*.py") if "__pycache__" not in p.parts)
+    assert len(files) >= 8
+    return files
+
+
+def _imported_modules(path: Path) -> set[str]:
     modules: set[str] = set()
-    models: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not isinstance(node, ast.ImportFrom) or not node.module:
-            continue
-        if any(node.module == m or node.module.startswith(m + ".") for m in DOMAIN_MODULES):
+        if isinstance(node, ast.ImportFrom) and node.module:
             modules.add(node.module)
-        if node.module == "supportops_agent.models":
-            models.update(a.name for a in node.names if a.name in DOMAIN_MODEL_NAMES)
-    return modules, models
+        elif isinstance(node, ast.Import):
+            modules.update(a.name for a in node.names)
+    return modules
 
 
-def test_core_domain_imports_do_not_grow_and_baseline_is_tight():
-    for rel in CORE_FILES:
-        modules, models = _domain_imports(ROOT / rel)
-        assert modules == ALLOWED_DOMAIN_IMPORTS[rel], (
-            f"{rel}: domain imports changed {sorted(modules)} != baseline "
-            f"{sorted(ALLOWED_DOMAIN_IMPORTS[rel])}; update the baseline deliberately"
-        )
-        assert models == ALLOWED_DOMAIN_MODEL_IMPORTS[rel], (
-            f"{rel}: domain model imports changed {sorted(models)} != baseline "
-            f"{sorted(ALLOWED_DOMAIN_MODEL_IMPORTS[rel])}; update the baseline deliberately"
-        )
+def test_core_imports_no_domain_module_or_model():
+    for path in _core_files():
+        offending = {m for m in _imported_modules(path) if m.split(".")[0] in DOMAIN_ROOTS}
+        assert not offending, f"{path.name} imports domain modules {sorted(offending)}"
 
 
-def test_core_domain_vocabulary_does_not_grow_and_baseline_is_tight():
-    for rel in CORE_FILES:
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        count = len(VOCABULARY.findall(text))
-        ceiling = VOCABULARY_CEILING[rel]
-        assert count <= ceiling, f"{rel}: domain vocabulary grew ({count} > {ceiling})"
-        assert count == ceiling, (
-            f"{rel}: coupling decreased ({count} < {ceiling}); lower VOCABULARY_CEILING to {count}"
-        )
+def test_core_has_zero_domain_vocabulary():
+    for path in _core_files():
+        hits = DOMAIN_VOCABULARY.findall(path.read_text(encoding="utf-8"))
+        assert hits == [], f"{path.name}: domain vocabulary {hits}"
 
 
-def test_baseline_covers_exactly_the_core_files():
-    assert set(ALLOWED_DOMAIN_IMPORTS) == set(CORE_FILES)
-    assert set(ALLOWED_DOMAIN_MODEL_IMPORTS) == set(CORE_FILES)
-    assert set(VOCABULARY_CEILING) == set(CORE_FILES)
+def test_core_classification_residual_is_pinned_and_tight():
+    count = sum(len(CLASSIF_RESIDUAL.findall(p.read_text(encoding="utf-8"))) for p in _core_files())
+    assert count <= CLASSIF_CEILING, f"core classification vocabulary grew ({count} > {CLASSIF_CEILING})"
+    assert count == CLASSIF_CEILING, f"coupling decreased ({count}); lower CLASSIF_CEILING to {count}"
+
+
+def test_legacy_core_adapters_are_removed():
+    for rel in REMOVED_LEGACY_PATHS:
+        assert not (SRC / rel).exists(), f"{rel} must not exist (moved to hermes_capabilities.supportops)"
+
+
+def test_remaining_legacy_paths_are_pure_alias_shims():
+    for rel, target in ALIAS_SHIMS.items():
+        text = (SRC / rel).read_text(encoding="utf-8")
+        assert "sys.modules[__name__] = _impl" in text, rel
+        imported = {m for m in _imported_modules(SRC / rel) if m.split(".")[0] in DOMAIN_ROOTS}
+        assert imported == {"hermes_capabilities.supportops"}, f"{rel}: {sorted(imported)}"
+        assert target in text.replace("import", " ") or target.rsplit(".", 1)[1] in text, rel
+        assert len(text.splitlines()) <= 15, f"{rel} is not a thin shim"
+
+
+def test_domain_layer_does_not_depend_on_the_capability_package():
+    """Dependency direction: capability -> domain (never the other way, shims aside)."""
+
+    root = SRC / "supportops_agent"
+    shims = {SRC / rel for rel in ALIAS_SHIMS}
+    for path in sorted(root.rglob("*.py")):
+        if path in shims or "__pycache__" in path.parts:
+            continue
+        offending = {m for m in _imported_modules(path) if m.split(".")[0] == "hermes_capabilities"}
+        assert not offending, f"{path.relative_to(SRC)} imports {sorted(offending)}"

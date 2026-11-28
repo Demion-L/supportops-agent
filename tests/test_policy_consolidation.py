@@ -14,8 +14,8 @@ from pydantic import ValidationError
 from supportops_agent.business import mock_data
 from supportops_agent.business import refund_evaluation
 from supportops_agent.business import support_tools
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
 from supportops_agent.classification import (
     ClassificationContext,
     ClassificationEntities,
@@ -32,8 +32,8 @@ from supportops_agent.business.refund_evaluation import (
 )
 from supportops_agent.business.refund_facts import VerifiedRefundFactsProvider
 from supportops_agent.business.refund_response import compose_final_answer
-from supportops_agent.tools.definitions import TOOL_REGISTRY, get_llm_tool_schemas
-from supportops_agent.tools.executor import ToolCall, execute_tool_call
+from hermes_capabilities.supportops.tools import TOOL_REGISTRY, get_llm_tool_schemas
+from hermes_capabilities.supportops.executor import ToolCall, execute_tool_call
 
 ROOT = Path(__file__).resolve().parent.parent
 TODAY = mock_data.BUSINESS_DATE
@@ -477,7 +477,7 @@ def test_executor_flag_on_identity_bound_tools():
 
 
 def test_authorization_gate_still_blocks_refund_tool_when_not_allowed():
-    from supportops_agent.tools.authorization import ExecutionContext
+    from hermes_capabilities.supportops.authorization import ExecutionContext
 
     ctx = ExecutionContext(agent_id="a", allowed_tools=frozenset({"lookup_order"}))
     res = execute_tool_call(

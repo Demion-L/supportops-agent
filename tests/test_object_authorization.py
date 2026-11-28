@@ -14,17 +14,17 @@ import pytest
 from pydantic import ConfigDict
 
 from supportops_agent.business import support_tools
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportTicket
-from supportops_agent.runtime.run_manager import AgentRunManager
-from supportops_agent.tools.definitions import (
+from hermes_capabilities.supportops.run_manager import AgentRunManager
+from hermes_capabilities.supportops.tools import (
     TOOL_REGISTRY,
     GetOrderTrackingArguments,
     LookupCustomerArguments,
     LookupOrderArguments,
 )
-from supportops_agent.tools.executor import ToolCall, execute_tool_call
+from hermes_capabilities.supportops.executor import ToolCall, execute_tool_call
 
 OWNER = "customer_001"  # владелец order_001, order_008; профиль customer_001
 FOREIGN_ORDER = "order_002"  # принадлежит customer_002 (UPS-0002, in_transit)
@@ -438,7 +438,7 @@ def test_internal_lookup_order_keeps_raw_semantics_for_refund_chain():
 
 @pytest.mark.parametrize("name", PROTECTED)
 def test_tool_gate_still_denies_before_object_check(name):
-    from supportops_agent.tools.authorization import ExecutionContext
+    from hermes_capabilities.supportops.authorization import ExecutionContext
 
     ctx = ExecutionContext(agent_id="a", allowed_tools=frozenset({"create_support_case"}))
     arg = {"customer_id": OWNER} if name == "lookup_customer" else {"order_id": "order_001"}

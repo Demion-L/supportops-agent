@@ -5,12 +5,12 @@ import pytest
 from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentRunStatus, SupportTicket
-from supportops_agent.tools.definitions import ToolDefinition, get_llm_tool_schemas
-from supportops_agent.tools.executor import (
+from hermes_capabilities.supportops.tools import ToolDefinition, get_llm_tool_schemas
+from hermes_capabilities.supportops.executor import (
     TOOL_REGISTRY,
     ToolCall,
     execute_tool_call,

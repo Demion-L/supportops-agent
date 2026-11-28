@@ -10,8 +10,8 @@ import json
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import (
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import (
     SUPPORT_AGENT_ALLOWED_TOOLS,
     AuthorizationDecision,
     AuthorizationReason,
@@ -25,9 +25,9 @@ from supportops_agent.classification import (
     TicketClassification,
 )
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
-from supportops_agent.runtime.run_manager import AgentRunManager
-from supportops_agent.tools.executor import TOOL_REGISTRY, ToolCall
-from supportops_agent.tools.executor import execute_tool_call as _execute_tool_call
+from hermes_capabilities.supportops.run_manager import AgentRunManager
+from hermes_capabilities.supportops.executor import TOOL_REGISTRY, ToolCall
+from hermes_capabilities.supportops.executor import execute_tool_call as _execute_tool_call
 
 # M04 (F-7): ticket_id is no longer a model argument; the trusted ticket/customer
 # come from the application. The wrapper supplies them as the SupportAgent would.

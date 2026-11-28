@@ -1,6 +1,7 @@
 # HERMES-E2P02-05 — граница извлечения SupportOps (подготовительный этап)
 
-Статус: ПОДГОТОВКА. Реализация против Capability Contracts не начата (ждёт заморозки контрактов, merge E2P02-02).
+Статус: РЕАЛИЗОВАНО (после contract freeze v1, baseline `52f3beb`). См. итоговый отчёт сессии и `E2P02-05-migration-handoff-claude3.md`.
+Фактическая раскладка: `hermes_capabilities/supportops/{capability,agent,tools,authorization,executor,agent_state,run_manager}.py`; домен остался в `supportops_agent/{business,classification,models}`.
 База: `55d8d38`. Ветка: `e2/phase02-supportops-capability`.
 
 ## 1. Что становится capability `supportops`
