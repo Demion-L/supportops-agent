@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P02-02 — Capability Contracts
 
 **Phase:** E2-Phase 02 — Modular Execution Core ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** PLANNED — ждёт решения D1
+**Status:** IMPLEMENTED on branch e2/phase02-modular-core (2026-11-28); not merged to main — см. HANDOFF-core-contracts.md
 **Owner session:** Клод 1
 **Plan:** `docs/hermes/phase02/PHASE-02-PLAN.md` (§3 контракты, §4 граф, §6 HX-1)
 
@@ -17,9 +17,9 @@ Planning document only: no Missions, not in `active.md`. Scope is a proposal unt
 Минимальные контракты Capability/ToolSpec/PreStep/FinalComposer/AgentProfile и conformance-набор G1–G8.
 
 ## Acceptance Criteria (proposed)
-- [ ] Контракты утверждены владельцем
-- [ ] Типы неизменяемы; сборочные проверки описаны
-- [ ] Conformance-набор + negative-набор «враждебной capability» (HX-1 K4)
+- [x] Контракты утверждены владельцем
+- [x] Типы неизменяемы; сборочные проверки описаны
+- [x] Conformance-набор + negative-набор «враждебной capability» (HX-1 K4)
 
 ## Dependencies
 01; решение D1

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hermes_core.tools import ToolSpec
+
 from supportops_agent.models import CasePriority
 from supportops_agent.business.refund_evaluation import check_refund_eligibility
 from supportops_agent.business.support_tools import (
@@ -66,6 +68,24 @@ class ToolDefinition:
     # Handler получает `trusted_ticket_id` (тикет текущего прогона) от ToolExecutor.
     # В аргументах LLM такого поля нет.
     requires_trusted_ticket: bool = False
+
+    def to_spec(self) -> ToolSpec:
+        """Immutable snapshot for the execution core (trusted flags -> ``trusted_params``)."""
+
+        trusted: dict[str, str] = {}
+        if self.requires_trusted_identity:
+            trusted["trusted_customer_id"] = "customer_id"
+        if self.requires_trusted_ticket:
+            trusted["trusted_ticket_id"] = "ticket_id"
+        return ToolSpec(
+            name=self.name,
+            description=self.description,
+            arguments_model=self.arguments_model,
+            handler=self.handler,
+            has_side_effects=self.has_side_effects,
+            requires_approval=self.requires_approval,
+            trusted_params=trusted,
+        )
 
     def to_llm_schema(self) -> dict[str, object]:
         """Provider-neutral JSON-schema function spec (OpenAI Responses shape)."""
