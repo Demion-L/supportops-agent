@@ -57,7 +57,7 @@ def test_g1_missing_or_broken_authority_denies(case):
         calls = Calls()
         rt = build(calls, client=FakeClient([_read()]))
         import dataclasses
-        rt.profile = dataclasses.replace(rt.profile, **patch)
+        rt.reconfigure(dataclasses.replace(rt.profile, **patch))
         rt.run(request())
         assert calls.handled == []
 
