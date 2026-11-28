@@ -1,0 +1,11 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:fe342f32084fc150dc651ca7791cd03c82ecef2a09af11d35fe05df4af9b4b7a",
+  "interactions": [],
+  "model": "n-a",
+  "recording_id": "synthetic_pm-013",
+  "scenario_id": "pm-013",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}

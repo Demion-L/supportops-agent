@@ -1,0 +1,50 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:57ebc55260f505b409e6447679d2600de0342aea1ec144c5c26c297cc834b464",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:60fdb77007db7179966fc38eb599e1c0642593567a68e87e6014ee6d0032a9c5",
+      "response": {
+        "error_type": null,
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "reason": "unclear"
+            },
+            "name": "escalate_to_human",
+            "raw_arguments": null
+          }
+        ],
+        "type": "tool_calls",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    },
+    {
+      "request_fingerprint": "sha256:640874d2f55bb3c696f4ab46550ce408baff386472d552d35a201d633956bb57",
+      "response": {
+        "error_type": null,
+        "text": "A person will review.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 2
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-018",
+  "scenario_id": "pm-018",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}

@@ -1,0 +1,53 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:7dd41bf2fb6180c71fc4868d4b530514797079515ab467c2fb8e101a60e8efb7",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:2013d6a392fc4e2b1fb85a9bf976df8e4253ce2ec2f7e0c99267206fd55adc36",
+      "response": {
+        "error_type": null,
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "category": "electrical",
+              "description": "sparks",
+              "estimated_cost": 100,
+              "urgency": "emergency"
+            },
+            "name": "create_work_order",
+            "raw_arguments": null
+          }
+        ],
+        "type": "tool_calls",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    },
+    {
+      "request_fingerprint": "sha256:52571d43e7ac74021fdd020b51723a1d418875fbe48b49a375420077dead1384",
+      "response": {
+        "error_type": null,
+        "text": "Escalating.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 2
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-017",
+  "scenario_id": "pm-017",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}

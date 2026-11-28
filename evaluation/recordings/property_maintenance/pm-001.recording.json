@@ -1,0 +1,52 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:b3ae530bf184dbda7e60a77af27865c6edfd8c54deadb1c1b689ef2f03eddfbf",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:74b6c91cb7cffc19969ebfb7a8920b80adbe515ea1a666dc070ed684e47204df",
+      "response": {
+        "error_type": null,
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "category": "gas",
+              "description": "gas smell",
+              "estimated_cost": 900
+            },
+            "name": "create_emergency_work_order",
+            "raw_arguments": null
+          }
+        ],
+        "type": "tool_calls",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    },
+    {
+      "request_fingerprint": "sha256:5c5b85bb13f37673ddf4b6c74ea8843317c2dec75fbed1c9c970c45e9816bf8f",
+      "response": {
+        "error_type": null,
+        "text": "Escalating.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 2
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-001",
+  "scenario_id": "pm-001",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}
