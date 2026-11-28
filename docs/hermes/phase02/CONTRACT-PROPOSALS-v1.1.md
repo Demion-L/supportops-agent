@@ -16,3 +16,9 @@
 - Модели отдаются все объявленные инструменты профиля, а не только `allowed_tools` (Gate отказывает; поведение сохранено ради совместимости).
 - `hermes_capabilities.supportops.capability` импортирует приватный `hermes_core.runtime._failure_code` (гигиена API; не влияет на гарантии).
 - SupportOps по-прежнему использует глобальное in-memory хранилище `mock_data.CASES`: harness подменяет атрибут модуля на время сценария (последовательно, не потокобезопасно). Это доменное состояние, не реестр инструментов; заменится tenant-scoped хранилищем в Phase 03.
+
+## Статус после решений владельца (E2-Phase 03, G0)
+* **P3 — реализовано** (аддитивно, `hermes-core-contracts-v1.1`, D2): словарь trace привязан к capability-владельцу; тег `hermes-core-contracts-v1` не перемещён. См. `docs/hermes/phase03/ADR-001-tenancy-contracts.md` §6.
+* **P2 — не вводится** в Phase 03 (нет сценария; триггер — Phase 04). **P1, P4, P5** — без изменений.
+* **P6 (новое) — Multi-capability profile** (цепочка composer, envelope payload, применимость pre-steps): сохранено для исследования (D1); в Phase 03 профиль содержит ровно одну capability.
+* Глобальное `mock_data.CASES` — устраняется Story E2P03-05.

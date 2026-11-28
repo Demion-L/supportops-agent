@@ -1,0 +1,27 @@
+---
+type: context
+id: planned-hermes-e2p03-05
+authority: proposal
+---
+
+# HERMES-E2P03-05 — Tenant Data Isolation
+
+**Phase:** E2-Phase 03 — Multi-Tenant Orchestration ([roadmap](../maps/roadmap-epoch-2-hermes.md))
+**Status:** READY
+**Owner session:** Клод 3
+**Start:** после G0
+**Plan:** `docs/hermes/phase03/PHASE-03-PLAN.md`; контракты `docs/hermes/phase03/ADR-001-tenancy-contracts.md`; критерии `docs/hermes/phase03/HX1-MT-CRITERIA.md`
+
+Planning document only: no Missions, not in `active.md` as a story. Scope approved by the owner (D1–D12).
+
+## Purpose / Expected result
+`SupportStore`, фабрики capability, устранение глобалов, T4/T7
+
+## Acceptance Criteria
+См. `PHASE-03-PLAN.md` §5 и пакеты `WP-CLAUDE-2-service.md` / `WP-CLAUDE-3-domain.md`; измеримые критерии — `HX1-MT-CRITERIA.md` (T1–T12).
+
+## Dependencies
+01 (контракты)
+
+## Invariants (all stories)
+Authorization Gate, trusted identity, trace metadata-only, HTTP/persistence contracts (обратная совместимость) и Evaluation Framework сохраняются; тесты не ослабляются; ядро остаётся tenant-нейтральным; push Phase 03 запрещён.

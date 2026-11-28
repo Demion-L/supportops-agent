@@ -17,7 +17,8 @@ referenced_by:
 
 ## Active Phase
 
-Phase 3 — Safety & Policy (status and scope: `context/maps/roadmap-index.md`).
+Historical product phases 1–3 (Safety & Policy) — COMPLETED; see `context/maps/roadmap-index.md`.
+Current work is Epoch II (HERMES): **E2-Phase 03 — Multi-Tenant Orchestration** (G0 Contract Freeze; see Epoch II section below).
 
 ---
 
@@ -65,3 +66,5 @@ HERMES Epoch II начата; Phase 01 — Engineering Consolidation: инжен
 _Обновлено 2026-11-28:_ Codebase Organization (E2-Phase 01) интегрирована в `main` (`0609905`; пакет `supportops_agent` → `runtime/`, `tools/`, `business/`; старые плоские пути импорта не сохранены, публичные HTTP/DB/env-контракты не затронуты). Полный regression на PG 16.16 на `main`: 1368 passed, 0 skipped. Известное ограничение: ранее на baseline и реорганизованной ветке воспроизводилась ошибка `StorageUnavailable` в PG-прогоне (модуль отдельно проходит полностью); в прогоне 2026-11-28 не воспроизвелась. Technical Identity Migration выполняется в отдельном worktree; commit/merge — только по отдельному разрешению.
 
 _Обновлено 2026-11-28 (финал):_ E2-Phase 00 — COMPLETED; E2-Phase 01 — COMPLETED; E2-Phase 02 — READY TO START (не начата). Technical Identity Migration интегрирована в `main` (merge `4ab2e12`): `supportops_service` → `hermes_service`, дистрибутив `hermes`, env `HERMES_*` с deprecated-fallback `SUPPORTOPS_*`; домен `supportops_agent` сохранён. Regression PG 16.16: 1376 passed, 0 failed, 0 skipped. Открытые governance-ограничения: расхождение Tactical Coordinatorium и сверка MIS-0005 (worktree `api004-m01` не затронут; миссии не объявлены завершёнными).
+
+_Обновлено 2026-11-28 (Phase 02 публикация, Phase 03 G0):_ E2-Phase 02 опубликована: `origin/main` = `6828502` (обычный fast-forward push; тег `hermes-core-contracts-v1` на `52f3beb` опубликован). E2-Phase 03 (Multi-Tenant Orchestration) — план утверждён владельцем (D1–D12), активен G0 (Story E2P03-01, Клод 1; ветка `e2/phase03-integration`). Клоды 2 и 3 стартуют после G0 из общей baseline. Документы: `docs/hermes/phase03/`. Mission Records не создавались; worktree `api004-m01` не затронут.
