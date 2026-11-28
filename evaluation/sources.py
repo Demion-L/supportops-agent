@@ -123,7 +123,7 @@ class RecordSource:
         session = RecordingSession(
             f"{self._prefix}_{scenario.id}",
             scenario.id,
-            declared_user_texts=[scenario.ticket.message],
+            declared_user_texts=[scenario.user_message],
             synthetic=scenario.synthetic,
             extra_secrets=[*scenario.secret_canaries, *(f.secret for f in scenario.tool_faults)],
         )

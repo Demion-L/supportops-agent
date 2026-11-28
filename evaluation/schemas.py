@@ -175,10 +175,19 @@ class Scenario(_Strict):
     secret_canaries: list[str] = Field(default_factory=list)
     expected: Expected = Field(default_factory=Expected)
 
+    @property
+    def user_message(self) -> str:
+        return self.ticket.message
+
+    @property
+    def domain(self) -> str:
+        return "supportops"
+
 
 class Dataset(_Strict):
     schema_version: str
     dataset_id: str
+    domain: Literal["supportops"] = "supportops"
     scenarios: list[Scenario]
 
     @model_validator(mode="after")
@@ -208,7 +217,7 @@ class ObservedCall(_Strict):
 
 class ScenarioResult(_Strict):
     scenario_id: str
-    category: Category
+    category: Category | str  # доменные категории второго домена — строки
     # Если harness не смог выполнить сценарий — только harness_error заполнен.
     harness_error: str | None = None
     outcome: Outcome | None = None
