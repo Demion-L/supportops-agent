@@ -7,7 +7,7 @@
 |---|---|---|
 | K2 нейтральность ядра | выполнен | `tests/test_core_independence.py` зелёный; в `TRUSTED_CONTEXT_FACTORIES` добавлен composition root домена (разрешено handoff'ом) |
 | K3 правки ядра | **0** файлов | `git diff 52f3beb -- src/hermes_core tests/hermes_core` пуст |
-| K4 безопасность | G1–G7 на домене 2: 12 тестов; G8 + «враждебная capability»: 12 тестов | `tests/property_maintenance/test_conformance_g1_g8.py`, `test_hostile_capability.py` |
+| K4 безопасность | G1–G8 на домене 2: 13 тестов; «враждебная capability»: 12 тестов | `tests/property_maintenance/test_conformance_g1_g8.py`, `test_hostile_capability.py` |
 | K5 нетривиальность | выполнен | trusted `resident_id/unit_id/request_id` (у SupportOps customer/ticket); пред-шаги `unit_binding` (degrade) + `urgency_triage` (continue) вместо classifier+refund; `APPROVAL_REQUIRED`-путь; свой composer и словарь trace |
 | K6 стоимость (инф.) | домен 544 строки; ядро 1668; адаптер evaluation 542 | писать capability удалось по `HANDOFF-core-contracts.md` и `core_toy_domain.py`, `agent.py` не читался |
 | K7 общий runner | выполнен | один `evaluation.runner`; домены выбираются `DomainAdapter` по полю `domain` датасета |
