@@ -21,6 +21,7 @@ VOCABULARY = re.compile(r"\b(ticket|customer|refund|order|intent|support|support
 TRUSTED_CONTEXT_FACTORIES = {
     "hermes_core/contracts.py",  # the class itself
     "supportops_agent/runtime/agent.py",  # SupportAgent.run(): ticket identity supplied by the app
+    "hermes_capabilities/property_maintenance/capability.py",  # composition root of the second domain
 }
 
 

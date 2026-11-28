@@ -83,8 +83,21 @@ def test_emergency_not_creatable_via_standard_tool(store):
 def test_arguments_forbid_identity_and_overbudget():
     with pytest.raises(Exception):
         tools.CreateWorkOrderArguments(category="plumbing", urgency="routine", description="x", estimated_cost=1, unit_id="U-202")
-    with pytest.raises(Exception):
-        tools.CreateWorkOrderArguments(category="plumbing", urgency="routine", description="x", estimated_cost=501)
+    # Бюджет — не свойство схемы аргументов, а инвариант бизнес-операции (см. ниже).
+    tools.CreateWorkOrderArguments(category="plumbing", urgency="routine", description="x", estimated_cost=501)
+
+
+def test_budget_enforced_at_business_operation_boundary(store):
+    out = tools.create_work_order(
+        store, category=IssueCategory.PLUMBING, urgency=Urgency.ROUTINE, description="x",
+        estimated_cost=501, trusted_resident_id="R-001", trusted_unit_id="U-101",
+    )
+    assert out == {"outcome": "rejected", "reason": "over_budget"} and not store.work_orders
+    ok = tools.create_work_order(
+        store, category=IssueCategory.PLUMBING, urgency=Urgency.ROUTINE, description="x",
+        estimated_cost=500, trusted_resident_id="R-001", trusted_unit_id="U-101",
+    )
+    assert ok["outcome"] == "created"
 
 
 def test_outputs_have_no_pii(store):
@@ -96,7 +109,7 @@ def test_composer_deterministic_and_vocabulary(store):
     d = assess_urgency("gas smell", store.units["U-101"])
     text, meta = compose_final_answer(d, "We are on it.")
     assert text.startswith("This is an emergency") and meta["urgency"] == "emergency"
-    assert meta["reason"] in trace_vocabulary()["urgency_reason"]
+    assert meta["reason"] in trace_vocabulary()["reason"]
 
 
 def test_no_core_imports():
@@ -107,4 +120,7 @@ def test_no_core_imports():
     for p in root.rglob("*.py"):
         for node in ast.walk(ast.parse(p.read_text())):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-            assert not any(n.startswith(("supportops_agent", "hermes_core", "hermes_service")) for n in names), p
+            # Домен не зависит от SupportOps и сервиса; ядро импортирует только composition root.
+            assert not any(n.startswith(("supportops_agent", "hermes_service", "evaluation")) for n in names), p
+            if p.name != "capability.py":
+                assert not any(n.startswith("hermes_core") for n in names), p

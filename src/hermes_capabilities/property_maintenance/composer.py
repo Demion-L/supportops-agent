@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from .models import IssueCategory, Urgency, UrgencyReason
 from .urgency import UrgencyDecision
 
 _PHRASE = {
@@ -23,11 +26,18 @@ def compose_final_answer(decision: UrgencyDecision | None, llm_text: str) -> tup
     }
 
 
-def trace_vocabulary() -> dict[str, frozenset[str]]:
-    from .models import IssueCategory, Urgency, UrgencyReason
+class PropertyComposer:
+    """FinalComposer: берёт решение urgency_triage из outcomes pre-step'ов."""
 
+    def compose(self, outcomes: Mapping[str, object], llm_text: str) -> tuple[str, dict[str, object]]:
+        decision = outcomes.get("urgency_triage")
+        return compose_final_answer(decision if isinstance(decision, UrgencyDecision) else None, llm_text)
+
+
+def trace_vocabulary() -> dict[str, frozenset[str]]:
     return {
         "urgency": frozenset(u.value for u in Urgency),
-        "urgency_reason": frozenset(r.value for r in UrgencyReason),
+        "reason": frozenset(r.value for r in UrgencyReason),
         "category": frozenset(c.value for c in IssueCategory),
+        "error": frozenset({"unit_not_bound"}),
     }

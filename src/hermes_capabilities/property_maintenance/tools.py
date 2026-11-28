@@ -30,13 +30,15 @@ class CreateWorkOrderArguments(_Args):
     category: IssueCategory
     urgency: Urgency
     description: str = Field(min_length=1, max_length=1000)
-    estimated_cost: int = Field(ge=0, le=STANDARD_SPEND_LIMIT)
+    # Верхняя граница схемы — только защита от абсурдных значений. Бюджетный лимит
+    # применяется в бизнес-операции (create_work_order), а не в валидации аргументов LLM.
+    estimated_cost: int = Field(ge=0, le=1_000_000)
 
 
 class CreateEmergencyWorkOrderArguments(_Args):
     category: IssueCategory
     description: str = Field(min_length=1, max_length=1000)
-    estimated_cost: int = Field(ge=0, le=100_000)
+    estimated_cost: int = Field(ge=0, le=1_000_000)
 
 
 class EscalateToHumanArguments(_Args):
@@ -99,6 +101,9 @@ def create_work_order(store, *, category, urgency, description, estimated_cost, 
     if urgency == Urgency.EMERGENCY:
         # Аварийные наряды — только через create_emergency_work_order (approval-путь).
         return {"outcome": "rejected", "reason": "emergency_requires_approval_tool"}
+    if estimated_cost > STANDARD_SPEND_LIMIT:
+        # Граница фактической бизнес-операции: лимит держится независимо от схемы аргументов.
+        return {"outcome": "rejected", "reason": "over_budget"}
     return _create(store, unit, category, urgency, description, estimated_cost, WorkOrderStatus.OPEN)
 
 
