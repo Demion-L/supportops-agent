@@ -1,6 +1,29 @@
 # Handoff: hermes_core (E2P02-02/03/04) — для Клода 2 и Клода 3
 
-Ветка `e2/phase02-modular-core`. Контракты утверждены владельцем (D1–D3). Код: `src/hermes_core/`. Тесты ядра: `tests/hermes_core/`, `tests/test_core_independence.py`.
+**Статус: CONTRACT FREEZE v1** · tag `hermes-core-contracts-v1` · `main` содержит ядро (merge `0e8f279`, проверенный коммит `da81715`; дерево идентично). Старт Stories 05 и 06 — от этого `main` (или тега).
+Заморозка не запрещает обоснованных изменений: если эксперимент HX-1 покажет недостаточность контрактов, правка оформляется **запросом Клоду 1** с обоснованием и явно согласуется (она считается дефектом контрактов, HX-1 K3). Молча менять `hermes_core/**` нельзя.
+
+## Что полностью готово
+`hermes_core/`: `contracts` (TrustedContext, RunRequest, ToolSpec, PreStep*, FinalComposer, Capability, AgentProfile), `registry` (resolve, fail-closed сборка), `runtime` (AgentRuntime), `authorization` (Gate), `executor`, `trace` (AgentRun/AgentStep/AgentRunManager — **универсальные trace-модели, ответственность ядра**), `tracing` (bounded/metadata-only, фильтр словаря). Тесты: `tests/hermes_core/`, `tests/test_core_independence.py`. PG 16: 1418 passed.
+
+## Клод 2 (E2P02-05) — передаётся
+- `src/supportops_agent/business/**`, `classification.py`, доменная часть `models.py` (`SupportTicket`, `OrderRecord`, `SupportCase`, `OrderStatus`, `CasePriority`), `tools/definitions.py` (инструменты SupportOps и глобальный `TOOL_REGISTRY`; ядро его не использует), новый `hermes_capabilities/supportops/**`, доменные тесты.
+- **Временные адаптеры, которые устраняет Story 05:** (1) `runtime/agent.py` — оболочка `SupportAgent` + `ClassificationStep`/`RefundEvaluationStep`/`RefundComposer`/`support_capability`/словарь trace; права подставляются `dataclasses.replace(resolved, context=..., policy=...)`; профиль пересобирается на каждый `run()`; (2) `ToolDefinition.to_spec()` — снимок изменяемого `ToolDefinition` в `ToolSpec` (тесты мутируют `TOOL_REGISTRY`); (3) `tools/executor.py` и `tools/authorization.py` — совместимые обёртки (`trusted_customer_id/ticket_id`, `support_agent_context`); (4) `runtime/agent_state.py` (`.ticket`), `runtime/run_manager.py` (`ticket_id`), `AgentRun` с алиасом `ticket_id`; (5) ratchet `tests/test_core_coupling_baseline.py` — довести до нулей.
+- **Разделение trace-моделей уже выполнено ядром.** `AgentRunStatus/AgentStep/AgentStepType` re-экспортируются из `supportops_agent.models` (блок «Trace models are domain-neutral…» в конце файла) и `AgentRun` — подкласс с алиасом `ticket_id`. Клод 2 при разделении `models.py` **не переносит и не меняет trace-определения** — только доменные модели; блок re-export и подкласс `AgentRun` сохраняются, пока живут тесты на `ticket_id` (решение об их удалении — после 05, по согласованию). Конфликтов с Клодом 1 по `models.py` не ожидается: Клод 1 его больше не правит.
+- Не трогать `hermes_core/**` и `tests/hermes_core/**` (запрос Клоду 1).
+
+## Клод 3 (E2P02-06) — доступные интерфейсы
+`CapabilityRegistry`, `AgentProfile`, `AgentRuntime(client, resolved)`, `RunRequest/TrustedContext`, `PreStep`/`FinalComposer`, `PreStepDegrade/Defect`; conformance-набор `tests/hermes_core/test_core_conformance.py` (расширять `CAPABILITY_CASES`/фабрикой — согласовать с Клодом 1); враждебные фикстуры — по образцу `core_toy_domain.py`. Evaluation harness по-прежнему SupportOps-специфичен (`SupportAgent`, глобальный `TOOL_REGISTRY`, `mock_data`) — параметризация `evaluation/**` принадлежит Клоду 3; для второго домена fault-injection делается копией `ToolSpec` (`dataclasses.replace(spec, handler=...)`).
+
+## Что гарантирует G8 и что нет
+Гарантируется: capability не получает `ExecutionContext`/policy/runtime; права — только из `AgentProfile.allowed_tools` (∩ объявленных инструментов, проверяется при сборке); `ResolvedProfile`, `ToolSpec`, `Capability`, `TrustedContext`, словари и множества внутри них неизменяемы через присваивание атрибутов, `__setitem__` и мутирующие методы коллекций; входные коллекции копируются (`tests/hermes_core/test_core_immutability.py`).
+**Не гарантируется** (sandbox и недоверенные сторонние плагины вне scope): защита от произвольного вредоносного Python — `object.__setattr__`, изменение атрибутов класса (`arguments_model.model_config`), интроспекция, мутация состояния самих объектов `PreStep`/`FinalComposer`/handler/policy, прямой доступ к `AgentRuntime`. Capability — код, которому доверяет разработчик приложения; ядро защищает от ошибок и от LLM, не от злонамеренного кода внутри процесса.
+Найденное при проверке: `AgentRuntime.profile` — публичный переприсваиваемый атрибут (его используют оболочка `SupportAgent` и тесты). Capability его не получает, поэтому это не путь эскалации через capability-интерфейс; но подмена профиля кодом приложения посреди прогона из другого потока изменила бы права. Рекомендация: сделать атрибут только для чтения после устранения оболочки (05) — до тех пор остаётся как есть.
+
+## Ограничения до Phase 03
+`tenant_id` не обязателен в `TrustedContext`; нет tenant-конфигурации/изоляции; `Scope` в `hermes_service` — закрытый enum `tickets:*`; моста сервис→ядро нет (API-004 M03); модели отдаются все объявленные инструменты профиля (Gate отказывает); провайдер LLM — форма OpenAI Responses; канала approval нет (`requires_approval` = не выполняется).
+
+---
 
 ## Как написать Capability (всё, что нужно знать)
 
@@ -29,16 +52,3 @@ runtime.run(RunRequest(subject_id=..., message=..., trusted=TrustedContext({"res
 
 ## Conformance G1–G8
 `tests/hermes_core/test_core_conformance.py`: параметризован `CAPABILITY_CASES`. Чтобы прогнать гарантии на своей capability, добавьте фабрику рядом с `core_toy_domain.build` (свою capability + профиль) — правки только в `tests/hermes_core/` по согласованию с Клодом 1 (общий файл).
-
-## Что остаётся «швом» для Клода 2 (E2P02-05)
-`src/supportops_agent/runtime/agent.py` — **временная оболочка**: `SupportAgent(AgentRuntime)` + SupportOps-capability (`ClassificationStep`, `RefundEvaluationStep`, `RefundComposer`, `support_capability`, словарь trace). Права (`context`/`policy`) приходят от приложения и подставляются в `ResolvedProfile` через `dataclasses.replace` — это совместимость с существующими тестами. Задача Клода 2: вынести всё SupportOps-специфичное в `hermes_capabilities/supportops/`, оставив оболочку тонкой/удалив её; ratchet `tests/test_core_coupling_baseline.py` обнуляется осознанно.
-Также временно: `tools/definitions.ToolDefinition` (изменяемый) → `to_spec()` (снимок `ToolSpec`); тесты мутируют `TOOL_REGISTRY`, поэтому оболочка пересобирает профиль на каждый `run()`. Перевод инструментов сразу на `ToolSpec` — тоже в 05.
-`AgentRun` в SupportOps — подкласс с алиасом `ticket_id` (в ядре `subject_id`).
-
-## Для Клода 3
-Ядро не импортирует evaluation. Харнесс по-прежнему подменяет глобальный `TOOL_REGISTRY` SupportOps и работает только с `SupportAgent`. Для второго домена `AgentRuntime` строится напрямую из `ResolvedProfile`; обёртывание handler'ов для fault-injection можно делать копией `ToolSpec` (`dataclasses.replace(spec, handler=...)`) в новом реестре, без глобальных патчей — это и снимает ограничение «не потокобезопасно». Правки ядра (`hermes_core/**`) — только запросом Клоду 1; каждая считается дефектом контракта (HX-1 K3).
-
-## Известные ограничения (честно)
-- В запрос к модели передаются все объявленные инструменты профиля (как раньше), а не только `allowed_tools`: Gate по-прежнему отказывает. Сужение набора — отдельное решение (меняет поведение модели).
-- Провайдер LLM — форма OpenAI Responses (`client.responses.create`); интерфейс провайдера не вводился.
-- `tenant_id` в `TrustedContext` пока не обязателен (Phase 03).

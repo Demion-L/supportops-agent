@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P02-03 — Configurable Capability Registry
 
 **Phase:** E2-Phase 02 — Modular Execution Core ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** IMPLEMENTED on branch e2/phase02-modular-core (2026-11-28); not merged to main — см. HANDOFF-core-contracts.md
+**Status:** DONE — интегрировано в main (merge `0e8f279`, проверено `da81715`); контракты заморожены (tag `hermes-core-contracts-v1`)
 **Owner session:** Клод 1
 **Plan:** `docs/hermes/phase02/PHASE-02-PLAN.md` (§3 контракты, §4 граф, §6 HX-1)
 
