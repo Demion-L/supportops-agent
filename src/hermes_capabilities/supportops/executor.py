@@ -16,17 +16,19 @@ from hermes_core.executor import (  # noqa: F401
     safe_diagnostic_type,
 )
 
-from supportops_agent.tools.authorization import (
+from hermes_capabilities.supportops.authorization import (
     DEFAULT_POLICY,
     ExecutionContext,
     ToolAuthorizationPolicy,
 )
-from supportops_agent.tools.definitions import TOOL_REGISTRY
+from collections.abc import Mapping
+
+from hermes_core.tools import ToolSpec
+from hermes_capabilities.supportops.tools import SUPPORT_TOOLS_BY_NAME
 
 __all__ = [
     "INVALID_ARGUMENTS_CODE",
     "SAFE_ERROR_CODES",
-    "TOOL_REGISTRY",
     "ToolCall",
     "ToolResult",
     "execute_tool_call",
@@ -34,7 +36,7 @@ __all__ = [
 
 
 class ToolCall(_core.ToolCall):
-    """Structured request to execute a tool (arguments validated against ``TOOL_REGISTRY``)."""
+    """Structured request to execute a tool (arguments validated against the SupportOps tools)."""
 
     @model_validator(mode="before")
     @classmethod
@@ -42,7 +44,7 @@ class ToolCall(_core.ToolCall):
         if not isinstance(data, dict):
             return data
 
-        definition = TOOL_REGISTRY.get(data.get("name"))
+        definition = SUPPORT_TOOLS_BY_NAME.get(data.get("name"))
 
         if definition is None:
             raise ValueError(f"Unknown tool: {data.get('name')!r}")
@@ -62,10 +64,11 @@ def execute_tool_call(
     *,
     trusted_customer_id: str | None = None,
     trusted_ticket_id: str | None = None,
+    registry: Mapping[str, ToolSpec] | None = None,
 ) -> ToolResult:
     """Authorize, then execute a validated tool call (see ``hermes_core.executor``)."""
 
-    registry = {name: d.to_spec() for name, d in TOOL_REGISTRY.items()}
+    registry = SUPPORT_TOOLS_BY_NAME if registry is None else registry
     return _core.execute_tool_call(
         call,
         registry,

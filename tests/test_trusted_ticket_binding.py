@@ -4,6 +4,12 @@ The ticket a support case is opened for comes from the application's trusted
 SupportTicket, never from model arguments. Checks run before CASES is touched.
 """
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 
 import pytest
@@ -11,11 +17,11 @@ from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
 from supportops_agent.business import support_tools
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportCase, SupportTicket
-from supportops_agent.tools.definitions import TOOL_REGISTRY, get_llm_tool_schemas
-from supportops_agent.tools.executor import ToolCall, execute_tool_call
+from hermes_capabilities.supportops.tools import get_llm_tool_schemas
+from hermes_capabilities.supportops.executor import ToolCall, execute_tool_call
 from supportops_agent.business.support_tools import create_support_case
 
 CUSTOMER = "customer_001"
@@ -60,7 +66,7 @@ def snapshot():
     return {k: v.model_dump(mode="json") for k, v in mock_data.CASES.items()}
 
 
-def execute(arguments=None, *, customer=CUSTOMER, ticket=TICKET, call_args=None):
+def execute(arguments=None, *, customer=CUSTOMER, ticket=TICKET, call_args=None, tools=None):
     args = {"reason": "payment_problem", "priority": "high"}
     args.update(arguments or {})
     return execute_tool_call(
@@ -68,6 +74,7 @@ def execute(arguments=None, *, customer=CUSTOMER, ticket=TICKET, call_args=None)
         support_agent_context(),
         trusted_customer_id=customer,
         trusted_ticket_id=ticket,
+        registry=tools_by_name(tools) if tools is not None else None,
     )
 
 
@@ -94,7 +101,7 @@ def test_f7_t1_agent_rejects_injected_ticket_id_without_side_effects(spy):
 
 
 def test_llm_schema_has_no_ticket_or_trusted_fields():
-    for definition in TOOL_REGISTRY.values():
+    for definition in SUPPORT_TOOLS_BY_NAME.values():
         names = set(definition.arguments_model.model_fields)
         assert not {n for n in names if n.startswith("trusted_")}
     params = next(
@@ -272,14 +279,14 @@ def test_foreign_case_with_same_case_id_is_never_returned(spy):
 
 def test_f7_t8_executor_uses_trusted_ticket_not_arguments(monkeypatch):
     seen = {}
-    real = TOOL_REGISTRY["create_support_case"].handler
+    real = SUPPORT_TOOLS_BY_NAME["create_support_case"].handler
 
     def spy_handler(**kwargs):
         seen.update(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr(TOOL_REGISTRY["create_support_case"], "handler", spy_handler)
-    execute()
+    _tools = with_tool(SUPPORT_TOOLS, "create_support_case", handler=spy_handler)
+    execute(tools=_tools)
     assert seen["trusted_ticket_id"] == TICKET
     assert seen["trusted_customer_id"] == CUSTOMER
     assert "ticket_id" not in seen
@@ -289,11 +296,7 @@ def test_executor_overrides_even_if_arguments_model_is_forged(monkeypatch):
     """Even a model object carrying extra attributes cannot override the context."""
 
     seen = {}
-    monkeypatch.setattr(
-        TOOL_REGISTRY["create_support_case"],
-        "handler",
-        lambda **kw: seen.update(kw) or {"outcome": "created"},
-    )
+    _tools = with_tool(SUPPORT_TOOLS, "create_support_case", handler=lambda **kw: seen.update(kw) or {"outcome": "created"})
     call = ToolCall(
         call_id="c1",
         name="create_support_case",
@@ -310,14 +313,13 @@ def test_executor_overrides_even_if_arguments_model_is_forged(monkeypatch):
         },
     )
     execute_tool_call(
-        call, support_agent_context(), trusted_customer_id=CUSTOMER, trusted_ticket_id=TICKET
-    )
+        call, support_agent_context(), trusted_customer_id=CUSTOMER, trusted_ticket_id=TICKET, registry=tools_by_name(_tools))
     assert seen["trusted_ticket_id"] == TICKET
     assert seen["trusted_customer_id"] == CUSTOMER
 
 
 def test_trusted_ticket_not_delivered_to_other_tools(monkeypatch):
-    flagged = {n for n, d in TOOL_REGISTRY.items() if d.requires_trusted_ticket}
+    flagged = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if ("trusted_ticket_id" in d.trusted_params)}
     assert flagged == {"create_support_case"}
     seen = {}
 
@@ -325,18 +327,17 @@ def test_trusted_ticket_not_delivered_to_other_tools(monkeypatch):
         seen.update(kw)
         return {"outcome": "x"}
 
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", lookup)
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lookup)
     execute_tool_call(
         ToolCall(call_id="c", name="lookup_order", arguments={"order_id": "order_001"}),
         support_agent_context(),
         trusted_customer_id=CUSTOMER,
-        trusted_ticket_id=TICKET,
-    )
+        trusted_ticket_id=TICKET,registry=tools_by_name(_tools))
     assert "trusted_ticket_id" not in seen
 
 
 def test_authorization_gate_still_runs_before_handler(spy):
-    from supportops_agent.tools.authorization import ExecutionContext
+    from hermes_capabilities.supportops.authorization import ExecutionContext
 
     result = execute_tool_call(
         ToolCall(

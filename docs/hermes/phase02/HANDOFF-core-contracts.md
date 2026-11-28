@@ -1,6 +1,6 @@
 # Handoff: hermes_core (E2P02-02/03/04) — для Клода 2 и Клода 3
 
-**Статус: CONTRACT FREEZE v1** · tag `hermes-core-contracts-v1` · `main` содержит ядро (merge `0e8f279`, проверенный коммит `da81715`; дерево идентично). Старт Stories 05 и 06 — от этого `main` (или тега).
+**Статус: CONTRACT FREEZE v1** (после интеграции: `AgentRuntime.profile` — read-only, замена только через `reconfigure()`; `supportops_agent.runtime/tools` удалены, SupportOps — `hermes_capabilities.supportops`; инструменты — неизменяемые `ToolSpec`, глобального реестра нет; см. `PHASE-02-VALIDATION.md` §1) · tag `hermes-core-contracts-v1` · `main` содержит ядро (merge `0e8f279`, проверенный коммит `da81715`; дерево идентично). Старт Stories 05 и 06 — от этого `main` (или тега).
 Заморозка не запрещает обоснованных изменений: если эксперимент HX-1 покажет недостаточность контрактов, правка оформляется **запросом Клоду 1** с обоснованием и явно согласуется (она считается дефектом контрактов, HX-1 K3). Молча менять `hermes_core/**` нельзя.
 
 ## Что полностью готово

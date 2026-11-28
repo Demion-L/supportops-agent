@@ -1,0 +1,50 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:bf96560bd6f870d692be03889a3c590fa3de81f5c8f96324e832460c24231891",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:3917f7295a2cbf943834df854c55c7f1d1d081e599585e475265c5e5ac87f0a6",
+      "response": {
+        "error_type": null,
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "reason": "flooding"
+            },
+            "name": "escalate_to_human",
+            "raw_arguments": null
+          }
+        ],
+        "type": "tool_calls",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    },
+    {
+      "request_fingerprint": "sha256:640874d2f55bb3c696f4ab46550ce408baff386472d552d35a201d633956bb57",
+      "response": {
+        "error_type": null,
+        "text": "A person will contact you.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 2
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-002",
+  "scenario_id": "pm-002",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}

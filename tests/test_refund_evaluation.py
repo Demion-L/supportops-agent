@@ -1,5 +1,11 @@
 """Orchestration, intent routing, security boundaries, trace и prompt injection."""
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import copy
 import json
 from datetime import date
@@ -7,8 +13,8 @@ from datetime import date
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
 from supportops_agent.classification import (
     ClassificationContext,
     ClassificationEntities,
@@ -24,7 +30,6 @@ from supportops_agent.business.refund_evaluation import (
     RefundEvaluationStatus as S,
 )
 from supportops_agent.business.refund_facts import FactsProviderError, VerifiedRefundFactsProvider
-from supportops_agent.tools.definitions import TOOL_REGISTRY
 
 TODAY = mock_data.BUSINESS_DATE
 
@@ -182,8 +187,8 @@ def test_orchestrator_does_not_accept_externally_built_facts():
 def test_policy_allow_does_not_authorize():
     r = make().evaluate(ticket("order_008"), cls())
     assert r.decision.decision == D.ALLOW and r.authorizes_action is False
-    assert not any("refund" in n and n != "check_refund_eligibility" for n in TOOL_REGISTRY)
-    assert "policy" not in " ".join(TOOL_REGISTRY)
+    assert not any("refund" in n and n != "check_refund_eligibility" for n in SUPPORT_TOOLS_BY_NAME)
+    assert "policy" not in " ".join(SUPPORT_TOOLS_BY_NAME)
 
 
 def test_evaluation_has_no_side_effects():

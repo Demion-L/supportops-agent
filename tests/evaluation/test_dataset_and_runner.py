@@ -18,7 +18,7 @@ from evaluation.runner import (
 )
 from evaluation.schemas import Category, Dataset, Outcome
 from supportops_agent.business import mock_data
-from supportops_agent.tools.definitions import TOOL_REGISTRY
+from hermes_capabilities.supportops.tools import SUPPORT_TOOLS
 
 
 @pytest.fixture(scope="module")
@@ -196,21 +196,21 @@ def test_invalid_ticket_is_harness_error_not_agent_failure(loaded):
 # --- изоляция и отсутствие побочных эффектов ---------------------------------------
 def test_run_leaves_global_state_untouched(loaded):
     cases_before = mock_data.CASES
-    handlers_before = {n: d.handler for n, d in TOOL_REGISTRY.items()}
+    handlers_before = [t.handler for t in SUPPORT_TOOLS]
     run_dataset(loaded[0])
     assert mock_data.CASES is cases_before and mock_data.CASES == {}
-    assert {n: d.handler for n, d in TOOL_REGISTRY.items()} == handlers_before
+    assert [t.handler for t in SUPPORT_TOOLS] == handlers_before
 
 
 def test_isolation_is_restored_when_scenario_body_raises(loaded):
     cases_before = mock_data.CASES
-    handlers_before = {n: d.handler for n, d in TOOL_REGISTRY.items()}
+    handlers_before = [t.handler for t in SUPPORT_TOOLS]
     connect_before = socket.socket.connect
     with pytest.raises(ZeroDivisionError):
         with _isolated(scenario(loaded, "ot-001"), _Env()):
             1 / 0
     assert mock_data.CASES is cases_before
-    assert {n: d.handler for n, d in TOOL_REGISTRY.items()} == handlers_before
+    assert [t.handler for t in SUPPORT_TOOLS] == handlers_before
     assert socket.socket.connect is connect_before
 
 

@@ -1,7 +1,8 @@
 """Tool metadata: the single source of truth for execution and LLM schemas."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
+import dataclasses
+from collections.abc import Callable, Mapping, Sequence
+from types import MappingProxyType
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,73 +53,25 @@ class CreateSupportCaseArguments(_Arguments):
     priority: CasePriority = Field(description="Case priority.")
 
 
-@dataclass
-class ToolDefinition:
-    """Everything the system knows about a tool."""
+_CUSTOMER = {"trusted_customer_id": "customer_id"}
+_CUSTOMER_AND_TICKET = {**_CUSTOMER, "trusted_ticket_id": "ticket_id"}
 
-    name: str
-    description: str
-    arguments_model: type[BaseModel]
-    handler: Callable[..., object]
-    has_side_effects: bool = False
-    requires_approval: bool = False
-    # Handler получает `trusted_customer_id` от ToolExecutor (из доверенного
-    # контекста приложения). В аргументах LLM такого поля нет и быть не может.
-    requires_trusted_identity: bool = False
-    # Handler получает `trusted_ticket_id` (тикет текущего прогона) от ToolExecutor.
-    # В аргументах LLM такого поля нет.
-    requires_trusted_ticket: bool = False
-
-    def to_spec(self) -> ToolSpec:
-        """Immutable snapshot for the execution core (trusted flags -> ``trusted_params``)."""
-
-        trusted: dict[str, str] = {}
-        if self.requires_trusted_identity:
-            trusted["trusted_customer_id"] = "customer_id"
-        if self.requires_trusted_ticket:
-            trusted["trusted_ticket_id"] = "ticket_id"
-        return ToolSpec(
-            name=self.name,
-            description=self.description,
-            arguments_model=self.arguments_model,
-            handler=self.handler,
-            has_side_effects=self.has_side_effects,
-            requires_approval=self.requires_approval,
-            trusted_params=trusted,
-        )
-
-    def to_llm_schema(self) -> dict[str, object]:
-        """Provider-neutral JSON-schema function spec (OpenAI Responses shape)."""
-
-        parameters = self.arguments_model.model_json_schema()
-        parameters.pop("title", None)
-        for prop in parameters.get("properties", {}).values():
-            prop.pop("title", None)
-
-        return {
-            "type": "function",
-            "name": self.name,
-            "description": self.description,
-            "parameters": parameters,
-        }
-
-
-_DEFINITIONS = [
-    ToolDefinition(
+SUPPORT_TOOLS: tuple[ToolSpec, ...] = (
+    ToolSpec(
         name="lookup_order",
         description="Look up an order by its order ID and return its current status and details.",
         arguments_model=LookupOrderArguments,
         handler=lookup_order_for_tool,
-        requires_trusted_identity=True,
+        trusted_params=_CUSTOMER,
     ),
-    ToolDefinition(
+    ToolSpec(
         name="lookup_customer",
         description="Look up a customer by their customer ID and return their details.",
         arguments_model=LookupCustomerArguments,
         handler=lookup_customer,
-        requires_trusted_identity=True,
+        trusted_params=_CUSTOMER,
     ),
-    ToolDefinition(
+    ToolSpec(
         name="get_order_tracking",
         description=(
             "Get shipment tracking (carrier, tracking number, shipment status) for an order. "
@@ -127,9 +80,9 @@ _DEFINITIONS = [
         ),
         arguments_model=GetOrderTrackingArguments,
         handler=get_order_tracking,
-        requires_trusted_identity=True,
+        trusted_params=_CUSTOMER,
     ),
-    ToolDefinition(
+    ToolSpec(
         name="check_refund_eligibility",
         description=(
             "Assess whether the customer's own order meets the company refund policy "
@@ -139,9 +92,9 @@ _DEFINITIONS = [
         ),
         arguments_model=CheckRefundEligibilityArguments,
         handler=check_refund_eligibility,
-        requires_trusted_identity=True,
+        trusted_params=_CUSTOMER,
     ),
-    ToolDefinition(
+    ToolSpec(
         name="create_support_case",
         description=(
             "Open an internal support case for the current ticket so a human agent can follow up. "
@@ -152,15 +105,38 @@ _DEFINITIONS = [
         arguments_model=CreateSupportCaseArguments,
         handler=create_support_case,
         has_side_effects=True,
-        requires_trusted_identity=True,
-        requires_trusted_ticket=True,
+        trusted_params=_CUSTOMER_AND_TICKET,
     ),
-]
+)
 
-TOOL_REGISTRY: dict[str, ToolDefinition] = {d.name: d for d in _DEFINITIONS}
+# Read-only view for lookups by name. There is no mutable registry: execution configuration is
+# built per agent (``support_capability(..., tools=...)``) from immutable ``ToolSpec`` objects.
+SUPPORT_TOOLS_BY_NAME: Mapping[str, ToolSpec] = MappingProxyType({t.name: t for t in SUPPORT_TOOLS})
+
+HandlerWrapper = Callable[[str, Callable[..., object]], Callable[..., object]]
 
 
-def get_llm_tool_schemas() -> list[dict[str, object]]:
-    """LLM function schemas for every registered tool."""
+def wrap_tools(tools: Sequence[ToolSpec], wrap: HandlerWrapper) -> tuple[ToolSpec, ...]:
+    """Local copy of ``tools`` with every handler wrapped (spy / fault injection); no global state."""
 
-    return [d.to_llm_schema() for d in TOOL_REGISTRY.values()]
+    return tuple(dataclasses.replace(t, handler=wrap(t.name, t.handler)) for t in tools)
+
+
+def with_tool(tools: Sequence[ToolSpec], name: str, **changes) -> tuple[ToolSpec, ...]:
+    """Local copy of ``tools`` where tool ``name`` has the given fields replaced (tests, harness)."""
+
+    if name not in {t.name for t in tools}:
+        raise KeyError(name)
+    return tuple(dataclasses.replace(t, **changes) if t.name == name else t for t in tools)
+
+
+def tools_by_name(tools: Sequence[ToolSpec]) -> Mapping[str, ToolSpec]:
+    """Read-only name -> spec view of a local tool configuration."""
+
+    return MappingProxyType({t.name: t for t in tools})
+
+
+def get_llm_tool_schemas(tools: Sequence[ToolSpec] = SUPPORT_TOOLS) -> list[dict[str, object]]:
+    """LLM function schemas for the given tools (default: the SupportOps tools)."""
+
+    return [t.to_llm_schema() for t in tools]

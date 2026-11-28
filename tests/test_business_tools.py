@@ -1,3 +1,9 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 from datetime import date
 
@@ -5,13 +11,13 @@ import pytest
 from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import support_agent_context
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import support_agent_context
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentRunStatus, SupportTicket
-from supportops_agent.tools.definitions import ToolDefinition, get_llm_tool_schemas
-from supportops_agent.tools.executor import (
-    TOOL_REGISTRY,
+from hermes_core.tools import ToolSpec
+from hermes_capabilities.supportops.tools import get_llm_tool_schemas
+from hermes_capabilities.supportops.executor import (
     ToolCall,
     execute_tool_call,
 )
@@ -26,12 +32,13 @@ ALL_TOOLS = {
 }
 
 
-def run(name, trusted_customer_id=None, trusted_ticket_id=None, **arguments):
+def run(name, trusted_customer_id=None, trusted_ticket_id=None, *, tools=None, **arguments):
     return execute_tool_call(
         ToolCall(call_id="c1", name=name, arguments=arguments),
         support_agent_context(),
         trusted_customer_id=trusted_customer_id,
         trusted_ticket_id=trusted_ticket_id,
+        registry=tools_by_name(tools) if tools is not None else None,
     )
 
 
@@ -189,8 +196,8 @@ def test_handler_crash_becomes_execution_failure(monkeypatch, name, arguments):
     def boom(**_):
         raise RuntimeError("storage down")
 
-    monkeypatch.setattr(TOOL_REGISTRY[name], "handler", boom)
-    result = run(name, **arguments)
+    _tools = with_tool(SUPPORT_TOOLS, name, handler=boom)
+    result = run(name, tools=_tools, **arguments)
     assert result.output is None
     assert result.error == f"Tool '{name}' failed [tool_execution_error]"
     assert "storage down" not in result.model_dump_json()
@@ -198,8 +205,8 @@ def test_handler_crash_becomes_execution_failure(monkeypatch, name, arguments):
 
 
 def test_non_serializable_output_is_execution_failure(monkeypatch):
-    monkeypatch.setattr(TOOL_REGISTRY["lookup_order"], "handler", lambda order_id, **_: {"d": object()})
-    result = run("lookup_order", "customer_001", order_id="order_001")
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lambda order_id, **_: {"d": object()})
+    result = run("lookup_order", "customer_001", tools=_tools, order_id="order_001")
     assert result.output is None and result.error_type == "execution_failed"
 
 
@@ -220,16 +227,16 @@ def test_successful_result_has_no_error_type():
 # --- registry, schemas, descriptions -----------------------------------------
 
 def test_registry_contains_exactly_expected_tools_and_names_match_keys():
-    assert set(TOOL_REGISTRY) == ALL_TOOLS
-    assert all(key == d.name for key, d in TOOL_REGISTRY.items())
-    assert all(isinstance(d, ToolDefinition) for d in TOOL_REGISTRY.values())
+    assert set(SUPPORT_TOOLS_BY_NAME) == ALL_TOOLS
+    assert all(key == d.name for key, d in SUPPORT_TOOLS_BY_NAME.items())
+    assert all(isinstance(d, ToolSpec) for d in SUPPORT_TOOLS_BY_NAME.values())
 
 
 def test_llm_schemas_are_generated_from_registry():
     schemas = get_llm_tool_schemas()
-    assert [s["name"] for s in schemas] == list(TOOL_REGISTRY)
+    assert [s["name"] for s in schemas] == list(SUPPORT_TOOLS_BY_NAME)
     for schema in schemas:
-        definition = TOOL_REGISTRY[schema["name"]]
+        definition = SUPPORT_TOOLS_BY_NAME[schema["name"]]
         assert schema["type"] == "function"
         assert schema["description"] == definition.description
         params = schema["parameters"]
@@ -254,17 +261,17 @@ def test_existing_lookup_schemas_unchanged():
 
 
 def test_descriptions_are_meaningful_and_metadata_flags():
-    for d in TOOL_REGISTRY.values():
+    for d in SUPPORT_TOOLS_BY_NAME.values():
         assert len(d.description) > 20
-    assert "NOT issue a refund" in TOOL_REGISTRY["check_refund_eligibility"].description
-    assert "duplicate" in TOOL_REGISTRY["create_support_case"].description
-    side_effects = {n for n, d in TOOL_REGISTRY.items() if d.has_side_effects}
+    assert "NOT issue a refund" in SUPPORT_TOOLS_BY_NAME["check_refund_eligibility"].description
+    assert "duplicate" in SUPPORT_TOOLS_BY_NAME["create_support_case"].description
+    side_effects = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if d.has_side_effects}
     assert side_effects == {"create_support_case"}
-    assert not any(d.requires_approval for d in TOOL_REGISTRY.values())
+    assert not any(d.requires_approval for d in SUPPORT_TOOLS_BY_NAME.values())
 
 
 def test_no_refund_or_cancel_tools_exist():
-    assert not any("cancel" in n or n in {"refund_order", "issue_refund"} for n in TOOL_REGISTRY)
+    assert not any("cancel" in n or n in {"refund_order", "issue_refund"} for n in SUPPORT_TOOLS_BY_NAME)
 
 
 def test_unknown_tool_name_rejected():

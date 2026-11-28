@@ -5,13 +5,19 @@ side effects. Effects are verified on the real ``mock_data.CASES`` state
 (independent snapshots) and on handler call counters, not only on ToolResult.
 """
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import SupportAgent
-from supportops_agent.tools.authorization import (
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.authorization import (
     SUPPORT_AGENT_ALLOWED_TOOLS,
     AuthorizationDecision,
     AuthorizationReason,
@@ -25,9 +31,9 @@ from supportops_agent.classification import (
     TicketClassification,
 )
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
-from supportops_agent.runtime.run_manager import AgentRunManager
-from supportops_agent.tools.executor import TOOL_REGISTRY, ToolCall
-from supportops_agent.tools.executor import execute_tool_call as _execute_tool_call
+from hermes_capabilities.supportops.run_manager import AgentRunManager
+from hermes_capabilities.supportops.executor import ToolCall
+from hermes_capabilities.supportops.executor import execute_tool_call as _execute_tool_call
 
 # M04 (F-7): ticket_id is no longer a model argument; the trusted ticket/customer
 # come from the application. The wrapper supplies them as the SupportAgent would.
@@ -36,7 +42,12 @@ TRUSTED_TICKET_ID = "t1"
 TRUSTED_CUSTOMER_ID = "customer_001"
 
 
+# Локальная (на тест) конфигурация инструментов: спай handler'а задаётся фикстурой `handler_calls`.
+_ACTIVE = {"tools": SUPPORT_TOOLS}
+
+
 def execute_tool_call(call, context=None, *args, **kwargs):
+    kwargs.setdefault("registry", tools_by_name(_ACTIVE["tools"]))
     kwargs.setdefault("trusted_customer_id", TRUSTED_CUSTOMER_ID)
     kwargs.setdefault("trusted_ticket_id", TRUSTED_TICKET_ID)
     return _execute_tool_call(call, context, *args, **kwargs)
@@ -54,15 +65,14 @@ def snapshot_cases() -> dict[str, dict]:
 def handler_calls(monkeypatch):
     """Spy on the real create_support_case handler; counts invocations."""
 
-    definition = TOOL_REGISTRY["create_support_case"]
-    real = definition.handler
+    real = SUPPORT_TOOLS_BY_NAME["create_support_case"].handler
     calls = []
 
     def spy(**kwargs):
         calls.append(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setattr(definition, "handler", spy)
+    monkeypatch.setitem(_ACTIVE, "tools", with_tool(SUPPORT_TOOLS, "create_support_case", handler=spy))
     return calls
 
 
@@ -127,6 +137,7 @@ class _Classifier:
 
 
 def make_agent(context=None, classifier=None, call=None, **kwargs):
+    kwargs.setdefault("tools", _ACTIVE["tools"])
     return SupportAgent(
         _Client(call or FnCall()), classifier=classifier, context=context, **kwargs
     )
@@ -173,9 +184,9 @@ def test_support_agent_context_covers_exactly_the_five_business_tools():
         "check_refund_eligibility",
         "create_support_case",
     }
-    assert set(TOOL_REGISTRY) == SUPPORT_AGENT_ALLOWED_TOOLS
+    assert set(SUPPORT_TOOLS_BY_NAME) == SUPPORT_AGENT_ALLOWED_TOOLS
     # A side effect alone does not require approval.
-    assert TOOL_REGISTRY["create_support_case"].has_side_effects
+    assert SUPPORT_TOOLS_BY_NAME["create_support_case"].has_side_effects
     result = execute_tool_call(case_call(), support_agent_context())
     assert result.output["outcome"] == "created"
 
@@ -202,10 +213,10 @@ def test_c_missing_or_untrusted_context_is_denied(handler_calls, bad_context):
 # ---- D: approval required ----------------------------------------------------
 
 def test_d_tool_requiring_approval_is_blocked(monkeypatch, handler_calls):
-    monkeypatch.setattr(TOOL_REGISTRY["create_support_case"], "requires_approval", True)
+    _tools = with_tool(_ACTIVE["tools"], "create_support_case", requires_approval=True)
     before = snapshot_cases()
 
-    result = execute_tool_call(case_call(), ctx("create_support_case"))
+    result = execute_tool_call(case_call(), ctx("create_support_case"), registry=tools_by_name(_tools))
 
     assert_refused(result, "approval_required", "APPROVAL_MISSING")
     assert handler_calls == []
@@ -213,14 +224,13 @@ def test_d_tool_requiring_approval_is_blocked(monkeypatch, handler_calls):
 
 
 def test_d_approval_cannot_be_self_granted_via_arguments(monkeypatch, handler_calls):
-    monkeypatch.setattr(TOOL_REGISTRY["create_support_case"], "requires_approval", True)
-
+    _tools = with_tool(_ACTIVE["tools"], "create_support_case", requires_approval=True)
     # Extra "authority" arguments are rejected by schema validation...
     with pytest.raises(Exception):
         case_call(approved=True)
 
     # ...and through the agent they surface as invalid_arguments, not execution.
-    agent = make_agent(call=FnCall(arguments={**CASE_ARGS, "approved": True}))
+    agent = make_agent(call=FnCall(arguments={**CASE_ARGS, "approved": True}), tools=_tools)
     agent.run(ticket())
     assert tool_step(agent).error is not None
     assert handler_calls == []
@@ -228,9 +238,8 @@ def test_d_approval_cannot_be_self_granted_via_arguments(monkeypatch, handler_ca
 
 
 def test_not_allowed_takes_precedence_over_approval(monkeypatch, handler_calls):
-    monkeypatch.setattr(TOOL_REGISTRY["create_support_case"], "requires_approval", True)
-
-    result = execute_tool_call(case_call(), ctx("lookup_order"))
+    _tools = with_tool(_ACTIVE["tools"], "create_support_case", requires_approval=True)
+    result = execute_tool_call(case_call(), ctx("lookup_order"), registry=tools_by_name(_tools))
 
     assert_refused(result, "authorization_denied", "TOOL_NOT_ALLOWED")
     assert handler_calls == []
@@ -475,8 +484,8 @@ def test_j_denial_is_recorded_in_existing_trace(handler_calls):
 
 
 def test_j_approval_required_is_recorded_in_trace(monkeypatch, handler_calls):
-    monkeypatch.setattr(TOOL_REGISTRY["create_support_case"], "requires_approval", True)
-    agent = make_agent(context=support_agent_context())
+    _tools = with_tool(_ACTIVE["tools"], "create_support_case", requires_approval=True)
+    agent = make_agent(context=support_agent_context(), tools=_tools)
 
     agent.run(ticket())
 

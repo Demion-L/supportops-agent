@@ -6,21 +6,26 @@ Only the closed set of codes from the approved design may be emitted instead of
 agent_execution_error, unknown_error (+ the special `invalid_arguments`).
 """
 
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import json
 
 import pytest
 
 from supportops_agent.business import mock_data
-from supportops_agent.runtime.agent import (
+from hermes_capabilities.supportops.agent import (
     CLASSIFICATION_FAILURE_RESPONSE,
     SupportAgent,
     _failure_code,
 )
-from supportops_agent.tools.authorization import support_agent_context
+from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.classification import ClassificationError
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
-from supportops_agent.tools.definitions import TOOL_REGISTRY
-from supportops_agent.tools.executor import INVALID_ARGUMENTS_CODE, SAFE_ERROR_CODES
+from hermes_capabilities.supportops.executor import INVALID_ARGUMENTS_CODE, SAFE_ERROR_CODES
 
 PII = "customer_email=private@example.test"
 SECRET = "secret_customer_data"
@@ -76,8 +81,8 @@ def _ticket(tid="ticket_A", cust="customer_001"):
     return SupportTicket(ticket_id=tid, customer_id=cust, message="help me")
 
 
-def _agent(client, classifier=None):
-    return SupportAgent(client, classifier, context=support_agent_context())
+def _agent(client, classifier=None, tools=SUPPORT_TOOLS):
+    return SupportAgent(client, classifier, context=support_agent_context(), tools=tools)
 
 
 def _artifacts(agent):
@@ -99,11 +104,9 @@ def _boom(exc):
 
 # R1-T1 / P1
 def test_t1_tool_handler_exception_text_is_not_exposed(monkeypatch):
-    monkeypatch.setattr(
-        TOOL_REGISTRY["lookup_order"], "handler", _boom(RuntimeError(PII))
-    )
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=_boom(RuntimeError(PII)))
     client = _Client(first_call=_Call("lookup_order", {"order_id": "order_001"}))
-    agent = _agent(client)
+    agent = _agent(client, tools=_tools)
 
     answer = agent.run(_ticket())
 
@@ -117,10 +120,8 @@ def test_t1_tool_handler_exception_text_is_not_exposed(monkeypatch):
 
 
 def test_t1_tool_result_error_has_no_exception_text(monkeypatch):
-    monkeypatch.setattr(
-        TOOL_REGISTRY["lookup_order"], "handler", _boom(ValueError(PII))
-    )
-    agent = _agent(_Client())
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=_boom(ValueError(PII)))
+    agent = _agent(_Client(), tools=_tools)
     agent.state = None
 
     result = agent.execute_function_call(
@@ -250,11 +251,9 @@ def test_t7_classifier_none_behaviour_preserved():
 
 # R1-T8
 def test_t8_customer_response_has_no_diagnostics(monkeypatch):
-    monkeypatch.setattr(
-        TOOL_REGISTRY["lookup_order"], "handler", _boom(RuntimeError(PII))
-    )
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=_boom(RuntimeError(PII)))
     client = _Client(first_call=_Call("lookup_order", {"order_id": "order_001"}))
-    agent = _agent(client)
+    agent = _agent(client, tools=_tools)
 
     answer = agent.run(_ticket())
 
@@ -331,14 +330,12 @@ def test_t10_safe_codes_belong_to_closed_set():
 
 
 def test_t10_every_emitted_code_is_from_closed_set(monkeypatch):
-    monkeypatch.setattr(
-        TOOL_REGISTRY["lookup_order"], "handler", _boom(RuntimeError(PII))
-    )
+    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=_boom(RuntimeError(PII)))
     allowed = SAFE_ERROR_CODES | {INVALID_ARGUMENTS_CODE}
     scenarios = [
-        _agent(_Client(raise_exc=RuntimeError(PII))),
+        _agent(_Client(raise_exc=RuntimeError(PII)), tools=_tools),
         _agent(_Client(), _Classifier(RuntimeError(SECRET))),
-        _agent(_Client(first_call=_Call("lookup_order", {"order_id": "order_001"}))),
+        _agent(_Client(first_call=_Call("lookup_order", {"order_id": "order_001"})), tools=_tools),
     ]
     for agent in scenarios:
         try:

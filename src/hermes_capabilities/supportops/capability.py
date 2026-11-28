@@ -1,53 +1,27 @@
-"""SupportOps agent: the execution core configured with the SupportOps capability.
+"""SupportOps capability: pre-steps, final composer, trace vocabulary and the capability factory.
 
-``SupportAgent`` is a thin shell over ``hermes_core.runtime.AgentRuntime``: it assembles the
-SupportOps capability (tools, classification and refund pre-steps, refund final composer) and
-resolves it through the ``CapabilityRegistry``. Rights (``context``/``policy``) are supplied by
-application code exactly as before; the capability never sees them.
-
-Extraction of the capability into its own package is HERMES-E2P02-05.
+Everything domain-specific that the execution core used to hard-code lives here and is handed to
+the core only through ``hermes_core`` contracts (``Capability``, ``PreStep``, ``FinalComposer``,
+``ToolSpec``). The capability never receives an ``ExecutionContext`` or a policy (G8).
 """
 
-import dataclasses
 import re
-import threading
-from datetime import UTC, datetime
+from collections.abc import Sequence
 
-from openai import OpenAI
-
-from hermes_core import tracing as _tracing
 from hermes_core.contracts import (
-    AgentProfile,
     Capability,
     PreStepDefect,
     PreStepDegrade,
     PreStepResult,
     RunRequest,
-    TrustedContext,
 )
-from hermes_core.executor import execute_tool_call, safe_diagnostic_type
-from hermes_core.registry import CapabilityRegistry
-from hermes_core.runtime import (  # noqa: F401
-    PRE_STEP_DEFECT_ERROR,
-    UNKNOWN_TOOL_LABEL,
-    AgentRuntime,
-    ConcurrentRunError,
-    _failure_code as _core_failure_code,
-)
-from hermes_core.tracing import (  # noqa: F401
-    TRACE_MAX_DEPTH,
-    TRACE_MAX_KEY,
-    TRACE_MAX_NODES,
-    TRACE_MAX_STRING,
-    TRACE_MAX_TOTAL_CHARS,
-    answer_metadata as _answer_metadata,
-    bound_payload as _bound_payload,
-    bound_value as _bound_value,
-    record_bounded as _record_bounded,
-    safe_usage as _safe_usage,
-)
+from hermes_core.executor import safe_diagnostic_type
+from hermes_core.tools import ToolSpec
+from hermes_core.runtime import UNKNOWN_TOOL_LABEL, _failure_code as _core_failure_code
 from hermes_core.trace import AgentStepType
+from hermes_core.tracing import safe_usage as _safe_usage
 
+from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, SUPPORT_TOOLS_BY_NAME
 from supportops_agent.business.policy import PolicyDecisionType
 from supportops_agent.business.refund_evaluation import (
     RefundEvaluationOrchestrator,
@@ -59,20 +33,11 @@ from supportops_agent.classification import (
     CLASSIFIER_MODEL_NAME,
     ClassificationError,
     ClassificationResult,
-    TicketClassification,
     TicketClassifier,
     TicketIntent,
     format_classification_context,
 )
 from supportops_agent.models import SupportTicket
-from supportops_agent.runtime.agent_state import AgentState as SupportAgentState
-from supportops_agent.runtime.run_manager import AgentRunManager
-from supportops_agent.tools.authorization import (
-    DEFAULT_POLICY,
-    ExecutionContext,
-    ToolAuthorizationPolicy,
-)
-from supportops_agent.tools.definitions import TOOL_REGISTRY
 
 MAX_AGENT_STEPS = 10
 MODEL_NAME = "gpt-4.1-mini"
@@ -202,7 +167,7 @@ def _policy_decision_diagnostics(result) -> dict[str, object]:
 def _safe_tool_label(name) -> str:
     """Имя инструмента для trace: только ключ реестра, иначе фиксированная метка."""
 
-    if type(name) is str and name in TOOL_REGISTRY:
+    if type(name) is str and name in SUPPORT_TOOLS_BY_NAME:
         return name
     return UNKNOWN_TOOL_LABEL
 
@@ -355,8 +320,13 @@ def _trace_vocabulary(evaluator) -> dict[str, frozenset[str]]:
 
 
 def support_capability(
-    classifier: TicketClassifier | None, refund_evaluator: RefundEvaluationOrchestrator | None
+    classifier: TicketClassifier | None,
+    refund_evaluator: RefundEvaluationOrchestrator | None,
+    *,
+    tools: Sequence[ToolSpec] = SUPPORT_TOOLS,
 ) -> Capability:
+    """``tools`` — локальная конфигурация инструментов (по умолчанию неизменяемые SupportOps)."""
+
     steps = []
     if classifier is not None:
         steps.append(ClassificationStep(classifier))
@@ -364,104 +334,9 @@ def support_capability(
         steps.append(RefundEvaluationStep(refund_evaluator))
     return Capability(
         id=SUPPORT_CAPABILITY_ID,
-        tools=tuple(d.to_spec() for d in TOOL_REGISTRY.values()),
+        tools=tuple(tools),
         pre_steps=tuple(steps),
         composer=RefundComposer() if refund_evaluator is not None else None,
         trace_vocabulary=_trace_vocabulary(refund_evaluator),
         degraded_response=CLASSIFICATION_FAILURE_RESPONSE,
     )
-
-
-class SupportAgent(AgentRuntime):
-    manager_class = AgentRunManager
-    state_class = SupportAgentState
-
-    def __init__(
-        self,
-        client: OpenAI,
-        classifier: TicketClassifier | None = None,
-        *,
-        context: ExecutionContext | None = None,
-        policy: ToolAuthorizationPolicy | None = DEFAULT_POLICY,
-        refund_evaluator: RefundEvaluationOrchestrator | None = None,
-    ):
-        """`classifier=None` отключает классификацию (поведение как раньше).
-
-        Граница доверия: `ticket.customer_id` считается подтверждённой
-        идентичностью — его обязано установить приложение из аутентифицированной
-        сессии. Текст обращения, вывод LLM и аргументы tool call идентичность
-        не задают и не меняют.
-
-        `context` / `policy` — доверенные полномочия, задаются только кодом
-        приложения (никогда из ответа модели и не capability). Неявных
-        полномочий нет: без явно переданного `context` любой вызов бизнес-
-        инструмента отклоняется Authorization Gate (MISSING_CONTEXT).
-        """
-
-        self.classifier = classifier
-        self.context = context
-        self.policy = policy
-        # Опционально: None -> оценка возврата отключена (поведение как раньше).
-        self.refund_evaluator = refund_evaluator
-        super().__init__(client, self._resolve_profile())
-
-    # Совместимость: результат оценки возврата последнего прогона.
-    @property
-    def refund_result(self) -> RefundEvaluationResult | None:
-        return self.outcomes.get(REFUND_STEP)
-
-    @refund_result.setter
-    def refund_result(self, value) -> None:
-        self.outcomes[REFUND_STEP] = value
-
-    def _resolve_profile(self):
-        """Профиль из текущего реестра/зависимостей (снимок на момент вызова)."""
-
-        profile = AgentProfile(
-            agent_id=self.context.agent_id if self.context else "unauthenticated",
-            capabilities=(SUPPORT_CAPABILITY_ID,),
-            # Права приходят из `context` приложения; профиль их не расширяет.
-            allowed_tools=frozenset(),
-            model=MODEL_NAME,
-            max_steps=MAX_AGENT_STEPS,
-            trusted_keys=frozenset({"customer_id", "ticket_id"}),
-        )
-        resolved = CapabilityRegistry(
-            [support_capability(self.classifier, self.refund_evaluator)]
-        ).resolve(profile)
-        return dataclasses.replace(resolved, context=self.context, policy=self.policy)
-
-    def _refresh_profile(self) -> None:
-        # Снимок профиля — на каждый run(); вне активного прогона — и для прямых вызовов.
-        if not self._run_lock.locked():
-            self.profile = self._resolve_profile()
-
-    def _execute_tool(self, tool_call, trusted):
-        # Модульное имя (его подменяют тесты-шпионы на границе исполнения инструментов).
-        return execute_tool_call(
-            tool_call,
-            self.profile.tools,
-            self.profile.context,
-            self.profile.policy,
-            trusted=trusted,
-        )
-
-    def execute_function_call(self, item):
-        self._refresh_profile()
-        return super().execute_function_call(item)
-
-    def run(self, ticket: SupportTicket) -> str:
-        """Один экземпляр — один активный run() (M04-D3)."""
-
-        if not self._run_lock.locked():
-            self._refresh_profile()
-        request = RunRequest(
-            subject_id=ticket.ticket_id,
-            message=ticket.message,
-            # Доверенная идентичность задаётся здесь, кодом приложения.
-            trusted=TrustedContext(
-                {"customer_id": ticket.customer_id, "ticket_id": ticket.ticket_id}
-            ),
-            payload=ticket,
-        )
-        return super().run(request)

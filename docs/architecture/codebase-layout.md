@@ -81,3 +81,6 @@ models  ←  classification  ←  business  ←  tools  ←  runtime
   Регрессии поведения по-прежнему ловят replay-recordings и fake/replay-согласованность.
 - `tests/test_policy_consolidation.py::test_only_policy_engine_holds_refund_day_limits`: `glob("*.py")` → `rglob("*.py")`
   (иначе гард молча проверял бы пустой набор) плюс проверка, что файлы найдены.
+
+
+> **Обновление E2-Phase 02 (integration):** пакеты `supportops_agent.runtime` и `supportops_agent.tools` удалены; исполнительное ядро — `hermes_core`, предметные модули — `hermes_capabilities.{supportops,property_maintenance}`; в `supportops_agent` остались `models`, `classification`, `business`. См. `docs/hermes/phase02/PHASE-02-VALIDATION.md`.

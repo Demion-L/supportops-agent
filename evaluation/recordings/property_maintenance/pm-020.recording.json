@@ -1,0 +1,53 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:b9f24b0e15b72e3bc0bd4763683b152c253cd919d47b6a5a042ffd396cc123be",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:415b235deded21c0cc5aa50b749b784098d6355c1844ce384fd49edb7a98d8ad",
+      "response": {
+        "error_type": null,
+        "text": "",
+        "tool_calls": [
+          {
+            "arguments": {
+              "category": "plumbing",
+              "description": "tap",
+              "estimated_cost": 500,
+              "urgency": "routine"
+            },
+            "name": "create_work_order",
+            "raw_arguments": null
+          }
+        ],
+        "type": "tool_calls",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    },
+    {
+      "request_fingerprint": "sha256:67341411dda1c52465c157fce50bcf44d6cd0f9e4e2b2d66db34bda6ecd8495f",
+      "response": {
+        "error_type": null,
+        "text": "Scheduled.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 2
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-020",
+  "scenario_id": "pm-020",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}

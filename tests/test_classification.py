@@ -1,9 +1,15 @@
+from hermes_capabilities.supportops.tools import (  # noqa: E402
+    SUPPORT_TOOLS,
+    SUPPORT_TOOLS_BY_NAME,
+    tools_by_name,
+    with_tool,
+)
 import openai
 import pytest
 from pydantic import ValidationError
 
-from supportops_agent.tools import executor as tool_executor
-from supportops_agent.runtime.agent import CLASSIFICATION_FAILURE_RESPONSE, SupportAgent
+from hermes_capabilities.supportops import executor as tool_executor
+from hermes_capabilities.supportops.agent import CLASSIFICATION_FAILURE_RESPONSE, SupportAgent
 from supportops_agent.classification import (
     ClassificationContext,
     ClassificationEntities,
@@ -344,7 +350,7 @@ def test_tool_availability_does_not_depend_on_classification(name):
                                CLASSIFIERS[name]())
     agent.run(ticket())
     tools = client.responses.create_calls[0]["tools"]
-    assert [t["name"] for t in tools] == list(tool_executor.TOOL_REGISTRY)
+    assert [t["name"] for t in tools] == list(SUPPORT_TOOLS_BY_NAME)
 
 
 @pytest.mark.parametrize("name", CLASSIFIERS)
@@ -371,7 +377,7 @@ def test_invalid_tool_arguments_still_rejected_regardless_of_classification(name
 def test_authorization_does_not_depend_on_classification():
     """Полномочия задаёт только явный доверенный context, не классификация."""
     from supportops_agent.business import mock_data
-    from supportops_agent.tools.authorization import support_agent_context
+    from hermes_capabilities.supportops.authorization import support_agent_context
 
     args = '{"reason": "r", "priority": "high"}'
     for name in CLASSIFIERS:

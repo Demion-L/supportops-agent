@@ -107,7 +107,7 @@ class AgentRuntime:
 
     def __init__(self, client: Any, profile: ResolvedProfile):
         self.client = client
-        self.profile = profile
+        self._profile = profile
         self.run_manager: AgentRunManager | None = None
         self.outcomes: dict[str, object] = {}
         self.state: AgentState | None = None
@@ -131,6 +131,28 @@ class AgentRuntime:
         # через публичные execution-методы всё равно закрыта. Это не публичный
         # статус и не поле схемы trace.
         self._closed_manager: AgentRunManager | None = None
+
+    @property
+    def profile(self) -> ResolvedProfile:
+        """Профиль полномочий. Только чтение: заменить его можно лишь через ``reconfigure``."""
+
+        return self._profile
+
+    def reconfigure(self, profile: ResolvedProfile) -> None:
+        """Заменить профиль между прогонами (код приложения).
+
+        Берёт тот же lock, что и ``run()``: во время активного прогона отказ
+        (``ConcurrentRunError``), и профиль не может смениться посередине исполнения.
+        """
+
+        if not isinstance(profile, ResolvedProfile):
+            raise TypeError("profile must be a ResolvedProfile")
+        if not self._run_lock.acquire(blocking=False):
+            raise ConcurrentRunError("Cannot reconfigure during an active run")
+        try:
+            self._profile = profile
+        finally:
+            self._run_lock.release()
 
     def _trusted_state(self) -> AgentState | None:
         """Trusted context активного прогона — только его потоку-владельцу.

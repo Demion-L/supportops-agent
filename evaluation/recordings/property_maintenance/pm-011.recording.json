@@ -1,0 +1,27 @@
+{
+  "data_class": "synthetic",
+  "integrity": "sha256:7c36aeecfdff42819e77757c00e0aeb3e98afc89c34a4e9be594b9e645b227cb",
+  "interactions": [
+    {
+      "request_fingerprint": "sha256:5e257a7b0e3e5855425a8ec905370aa7159ceb63db8abd7b35c0a52f771e1e6d",
+      "response": {
+        "error_type": null,
+        "text": "We have logged your request.",
+        "tool_calls": [],
+        "type": "text",
+        "usage": {
+          "input_tokens": 10,
+          "output_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "sequence": 1
+    }
+  ],
+  "model": "property-triage-model",
+  "recording_id": "synthetic_pm-011",
+  "scenario_id": "pm-011",
+  "schema_version": 1,
+  "source": "synthetic_fake_upstream",
+  "status": "complete"
+}
