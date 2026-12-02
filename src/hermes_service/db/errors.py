@@ -49,3 +49,21 @@ class InvalidRepositoryInput(ValueError):
     def __init__(self, field: str) -> None:
         super().__init__(f"Invalid {field}.")
         self.field = field
+
+
+class ConfigVersionConflict(RuntimeError):
+    """A tenant configuration publish contradicts what is stored: different content for an existing
+    version, or an activation that would move the active version backwards. Fixed text."""
+
+    def __init__(self) -> None:
+        super().__init__("Tenant configuration conflicts with the stored history.")
+
+
+class TenantConfigCorrupt(StorageFailure):
+    """A stored tenant configuration failed strict validation or its integrity hash.
+
+    Fail-closed: callers must treat the tenant as not runnable. It is a ``StorageFailure`` so the
+    HTTP layer answers with the generic fixed 500; fixed text, never the stored document."""
+
+    def __init__(self) -> None:
+        RuntimeError.__init__(self, "Stored tenant configuration is invalid.")

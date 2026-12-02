@@ -12,13 +12,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from hermes_service.repositories._inputs import PROFILE_RE
 from hermes_service.repositories.protocols import CreateResult, TicketView
 
 RunStatus = Literal["accepted", "running", "completed", "failed"]
 
 
 class CreateTicketRequest(BaseModel):
-    """Body of ``POST /v1/tickets``: exactly ``{customer_id, message, order_id?}``.
+    """Body of ``POST /v1/tickets``: exactly ``{customer_id, message, order_id?, profile?}``.
 
     ``extra="forbid"`` rejects ``tenant_id``, ``ticket_id``, ``run_id``, ``status`` and anything
     else with 422 (an integration mistake must be visible, not silently ignored). Types are strict
@@ -37,6 +38,17 @@ class CreateTicketRequest(BaseModel):
     customer_id: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=4000)
     order_id: str | None = Field(default=None, min_length=1, max_length=100)
+    # Optional execution profile of the AUTHENTICATED tenant (ADR-001 §5). ``null`` == omitted.
+    # No length/pattern constraint here on purpose: a malformed name must produce exactly the same
+    # 422 (type ``value_error``, path ``body.profile``, no echo) as an unknown/disabled one.
+    profile: str | None = Field(default=None)
+
+    @field_validator("profile")
+    @classmethod
+    def _profile_shape(cls, value: str | None) -> str | None:
+        if value is not None and PROFILE_RE.fullmatch(value) is None:
+            raise ValueError("profile")  # message is dropped by the 422 handler
+        return value
 
     @field_validator("customer_id", "message", "order_id")
     @classmethod

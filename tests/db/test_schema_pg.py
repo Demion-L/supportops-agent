@@ -1,10 +1,13 @@
 """Initial-schema invariants, enforced by PostgreSQL itself."""
 
+import re
 import uuid
 
 import psycopg
 import pytest
 from psycopg import errors as pgerr
+
+from pg_test_helpers import ensure_tenant
 
 pytestmark = pytest.mark.postgres
 
@@ -19,8 +22,16 @@ def rid():
     return "run_" + uuid.uuid4().hex
 
 
+def _register(c, tenant):
+    # 0002 FK target. A malformed slug is deliberately NOT registered so the tickets/runs CHECK
+    # constraints are still what refuses it (CheckViolation).
+    if isinstance(tenant, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", tenant):
+        ensure_tenant(c, tenant)
+
+
 def add_ticket(c, *, tenant="acme", customer="cust-1", key=None, ticket=None):
     ticket = ticket or tid()
+    _register(c, tenant)
     c.execute(
         "INSERT INTO tickets (ticket_id, tenant_id, customer_id, message, idempotency_key, request_hash) "
         "VALUES (%s,%s,%s,'hi',%s,%s)",
@@ -30,6 +41,7 @@ def add_ticket(c, *, tenant="acme", customer="cust-1", key=None, ticket=None):
 
 
 def add_run(c, ticket, tenant="acme", **cols):
+    _register(c, tenant)
     run = rid()
     names = ["run_id", "tenant_id", "ticket_id", *cols]
     c.execute(
@@ -57,6 +69,8 @@ def test_credential_tenant_prefix_and_hash_constraints(schema_pool):
     sql = "INSERT INTO api_credentials (credential_id, tenant_id, key_prefix, key_hash, pepper_id, scopes) VALUES (%s,%s,%s,%s,'p1',%s)"
     ok = (uuid.uuid4(), "acme", "abcdefghijkl", H, ["tickets:read"])
     with schema_pool.connection() as c:
+        ensure_tenant(c, "acme")
+        ensure_tenant(c, "other")
         c.execute(sql, ok)
         for bad in (
             (uuid.uuid4(), "BAD TENANT", "mnopqrstuvwx", H, []),

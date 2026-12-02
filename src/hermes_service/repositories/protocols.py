@@ -41,7 +41,8 @@ class TicketRepository(Protocol):
       * ``InvalidRepositoryInput`` -- argument violates the contract (programming error);
       * ``IdempotencyConflict``    -- key reused with a different request;
       * ``StorageUnavailable``     -- database unreachable / timed out / lock timeout;
-      * ``StorageFailure``         -- any other database failure (nothing was created).
+      * ``StorageFailure``         -- any other database failure (nothing was created);
+      * ``ProfileRejected``        -- requested/default profile unavailable (nothing was created).
     """
 
     def create_ticket(
@@ -52,7 +53,12 @@ class TicketRepository(Protocol):
         customer_id: str,
         message: str,
         order_id: str | None,
-    ) -> CreateResult: ...
+        profile: str | None = None,
+    ) -> CreateResult:
+        """``profile`` (optional) selects an execution profile inside the tenant's own
+        configuration; an unavailable one raises ``hermes_tenancy.errors.ProfileRejected``
+        (before anything is stored). It is part of the idempotency hash only when given."""
+        ...
 
     def get_ticket(self, *, tenant_id: str, ticket_id: str) -> TicketView | None:
         """``None`` for foreign, unknown and malformed ids alike."""

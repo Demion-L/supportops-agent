@@ -99,6 +99,7 @@ def test_every_ticket_has_exactly_one_run_after_races(repo, migrated_pool):
 
 def test_waiting_insert_returns_replay_when_holder_commits(database, migrated_pool, repo):
     holder = _raw_conn(database)
+    holder.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (A,))  # 0002 FK target
     holder.execute("BEGIN")
     tid, rid = "tkt_" + "a" * 32, "run_" + "a" * 32
     holder.execute(
@@ -121,6 +122,7 @@ def test_waiting_insert_returns_replay_when_holder_commits(database, migrated_po
 
 def test_waiting_insert_with_other_payload_conflicts_when_holder_commits(database, migrated_pool, repo):
     holder = _raw_conn(database)
+    holder.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (A,))  # 0002 FK target
     holder.execute("BEGIN")
     tid, rid = "tkt_" + "b" * 32, "run_" + "b" * 32
     holder.execute(
@@ -150,6 +152,7 @@ def test_waiting_insert_with_other_payload_conflicts_when_holder_commits(databas
 
 def test_waiting_insert_proceeds_when_holder_rolls_back(database, migrated_pool, repo):
     holder = _raw_conn(database)
+    holder.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (A,))  # 0002 FK target
     holder.execute("BEGIN")
     holder.execute(
         "INSERT INTO tickets (ticket_id, tenant_id, customer_id, message, order_id, idempotency_key, request_hash) "
@@ -177,6 +180,7 @@ def test_lock_timeout_on_blocked_insert_is_503_class_and_retry_succeeds(database
         migrate(pool)
         repo = PgTicketRepository(pool)
         holder = _raw_conn(database)
+        holder.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (A,))  # 0002 FK target
         holder.execute("BEGIN")
         holder.execute(
             "INSERT INTO tickets (ticket_id, tenant_id, customer_id, message, order_id, idempotency_key, request_hash) "

@@ -21,12 +21,13 @@ def _tables(pool):
 
 def test_apply_to_empty_database(pool):
     assert current_version(pool) == 0
-    assert migrate(pool) == [1]
-    assert {"schema_migrations", "api_credentials", "tickets", "runs"} <= _tables(pool)
-    assert current_version(pool) == 1
+    assert migrate(pool) == [1, 2]
+    assert {"schema_migrations", "api_credentials", "tickets", "runs", "tenants", "tenant_configs"} <= _tables(pool)
+    assert current_version(pool) == 2
     with pool.connection() as c:
-        row = c.execute("SELECT version, name, checksum FROM schema_migrations").fetchone()
-    assert (row["version"], row["name"]) == (1, "initial") and len(row["checksum"]) == 64
+        rows = c.execute("SELECT version, name, checksum FROM schema_migrations ORDER BY version").fetchall()
+    assert [(r["version"], r["name"]) for r in rows] == [(1, "initial"), (2, "tenants_and_run_config")]
+    assert all(len(r["checksum"]) == 64 for r in rows)
 
 
 def test_reapply_is_a_noop(pool):

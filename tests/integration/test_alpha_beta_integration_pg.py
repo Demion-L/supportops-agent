@@ -33,6 +33,7 @@ def issue(pool, *, tenant="tenant-a", scopes=("tickets:read",), revoked=False):
     key = generate_api_key()
     cid = str(uuid.uuid4())
     with pool.connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (tenant,))  # 0002 FK target
         conn.execute(
             "INSERT INTO api_credentials (credential_id, tenant_id, key_prefix, key_hash, pepper_id,"
             " scopes, revoked_at) VALUES (%s,%s,%s,%s,'p1',%s, CASE WHEN %s THEN now() END)",

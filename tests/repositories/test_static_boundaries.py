@@ -74,7 +74,7 @@ def test_execute_arguments_are_module_constants_not_built_strings():
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     }
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "execute"]
-    assert len(calls) == 4  # insert ticket, insert run, select by key, select ticket
+    assert len(calls) == 5  # register tenant row (0002 FK), insert ticket, insert run, select by key, select ticket
     for call in calls:
         arg = call.args[0]
         assert isinstance(arg, ast.Name) and arg.id in consts
