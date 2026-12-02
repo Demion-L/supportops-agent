@@ -27,3 +27,11 @@ def test_real_leaks_are_still_detected_next_to_generated_ids():
 
 def test_a_leak_embedded_in_a_uuid_lookalike_is_not_hidden():
     assert _leaks("id-12999-id")     # not canonical UUID shape -> not stripped
+
+
+def test_short_name_inside_a_uuid_request_id_is_not_an_echo():
+    """Second member of the family: profile name ``a-b`` vs request ids such as ``...a-b...``."""
+    rid = "1234567a-b123-4abc-8def-0123456789ab"
+    text = json.dumps({"request_id": rid, "error": {"code": "validation_error"}})
+    assert "a-b" in text and "a-b" not in strip_generated_ids(text)
+    assert "a-b" in strip_generated_ids(text + ' "profile": "a-b"')

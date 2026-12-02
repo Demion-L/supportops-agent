@@ -8,6 +8,7 @@ import json
 import pytest
 from test_tickets_post_http import BODY, KEY, PostEnv, writer
 from tests.c2_support import make_config
+from tests.leakcheck import strip_generated_ids
 
 from hermes_service.repositories import _inputs
 
@@ -79,7 +80,8 @@ def test_unknown_disabled_and_malformed_profiles_are_one_indistinguishable_422(e
     assert status == 422
     assert (status, code, fields) == ref[:3]  # same code and field list as any other refusal
     assert fields == [{"path": ["body", "profile"], "type": "value_error"}]
-    assert name.strip() == "" or name not in text  # the value is never echoed
+    # the value is never echoed (random uuid request ids may contain e.g. "a-b" by chance: stripped first)
+    assert name.strip() == "" or name not in strip_generated_ids(text)
     assert env.tickets._counts() == (0, 0)  # nothing stored
 
 
