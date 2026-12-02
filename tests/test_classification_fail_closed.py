@@ -20,6 +20,25 @@ from supportops_agent.classification import (
     TicketIntent,
 )
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 KINDS = ["api_error", "invalid_output"]
 TICKETS = {
@@ -102,7 +121,7 @@ def tool_calls(monkeypatch):
 
 def failing_agent(kind, evaluator=None):
     client = CountingClient()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=StubClassifier(exc=ClassificationError(kind, "boom")),
         context=support_agent_context(),
@@ -155,7 +174,7 @@ def test_no_llm_no_tools_no_refund_evaluation(kind, ticket_kind, tool_calls):
 
     assert len(client.create_calls) == 0  # T6: responses.create не вызывался
     assert tool_calls == []  # T7: ни один инструмент не исполнялся
-    assert not mock_data.CASES  # побочных эффектов нет
+    assert not STORE.cases_snapshot()  # побочных эффектов нет
     assert evaluator.calls == 0  # T8
     assert AgentStepType.TOOL_EXECUTION not in types(agent)
     assert AgentStepType.LLM_CALL not in types(agent)
@@ -200,7 +219,7 @@ def test_trace_and_summary_structure(kind, tool_calls):
 def test_disabled_classifier_keeps_existing_pipeline():
     client = CountingClient()
     client.create = lambda **kw: (client.create_calls.append(kw), Response("r1"))[1]
-    agent = SupportAgent(client, classifier=None, context=support_agent_context())
+    agent = _new_agent(client, classifier=None, context=support_agent_context())
 
     assert agent.run(ticket()) == "done"
 
@@ -218,7 +237,7 @@ def test_successful_classification_continues_pipeline():
     client.create = lambda **kw: (client.create_calls.append(kw), Response("r1"))[1]
     classification = TicketClassification.fallback()
     assert classification.primary_intent == TicketIntent.UNKNOWN
-    agent = SupportAgent(
+    agent = _new_agent(
         client, classifier=StubClassifier(classification), context=support_agent_context()
     )
 
@@ -237,7 +256,7 @@ def test_successful_classification_continues_pipeline():
 @pytest.mark.parametrize("exc", [KeyError("bug"), RuntimeError("bug"), ValueError("bug")])
 def test_unexpected_exception_still_fails_run(exc, tool_calls):
     client = CountingClient()
-    agent = SupportAgent(
+    agent = _new_agent(
         client, classifier=StubClassifier(exc=exc), context=support_agent_context()
     )
 
@@ -261,7 +280,7 @@ def test_unexpected_exception_still_fails_run(exc, tool_calls):
 def test_no_sensitive_data_in_response_or_trace(tool_calls):
     pii = "john.doe@example.com card 4111111111111111 SECRET-INTERNAL-DETAIL"
     client = CountingClient()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=StubClassifier(exc=ClassificationError("invalid_output", pii)),
         context=support_agent_context(),
@@ -323,7 +342,7 @@ def test_f1_arbitrary_kind_becomes_unknown_without_pii(bad_kind, tool_calls):
 
 def test_f1_str_exc_not_in_trace_and_exception_not_mutated(tool_calls):
     exc = ClassificationError(PII_KIND, "detail with john.doe@example.com")
-    agent = SupportAgent(
+    agent = _new_agent(
         CountingClient(), classifier=StubClassifier(exc=exc),
         context=support_agent_context(),
     )
@@ -336,7 +355,7 @@ def test_f1_str_exc_not_in_trace_and_exception_not_mutated(tool_calls):
 def test_f1_malformed_kind_type_is_unknown(malformed, tool_calls):
     exc = ClassificationError("api_error", "d")
     exc.kind = malformed  # runtime-подмена без расширения публичной модели
-    agent = SupportAgent(
+    agent = _new_agent(
         CountingClient(), classifier=StubClassifier(exc=exc),
         context=support_agent_context(),
     )
@@ -350,7 +369,7 @@ def test_f1_str_subclass_kind_is_unknown(tool_calls):
 
     exc = ClassificationError("api_error", "d")
     exc.kind = EvilStr("api_error")  # type(...) is str -> отвергается
-    agent = SupportAgent(
+    agent = _new_agent(
         CountingClient(), classifier=StubClassifier(exc=exc),
         context=support_agent_context(),
     )
@@ -416,7 +435,7 @@ def _ok_client():
 
 def test_r1_success_then_classification_error(tool_calls):
     client = _ok_client()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=StubClassifier(TicketClassification.fallback()),
         context=support_agent_context(),
@@ -442,7 +461,7 @@ def test_r1_success_then_classification_error(tool_calls):
 
 def test_r2_classification_error_then_success(tool_calls):
     client = _ok_client()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=StubClassifier(exc=ClassificationError("invalid_output", "x")),
         context=support_agent_context(),
@@ -467,7 +486,7 @@ def test_r2_classification_error_then_success(tool_calls):
 
 def test_r3_classification_error_then_unexpected_exception(tool_calls):
     client = CountingClient()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=StubClassifier(exc=ClassificationError("api_error", "x")),
         context=support_agent_context(),
@@ -507,7 +526,7 @@ def test_classification_llm_allowed_agent_llm_forbidden(tool_calls):
 
     client = type("C", (), {})()
     client.responses = SplitResponses()
-    agent = SupportAgent(
+    agent = _new_agent(
         client,
         classifier=OpenAITicketClassifier(client),
         context=support_agent_context(),

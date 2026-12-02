@@ -1,6 +1,5 @@
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -150,7 +149,7 @@ def test_tool_execution_error_is_returned_as_result(monkeypatch):
     def failing_tool(order_id: str, *, trusted_customer_id=None):
         raise RuntimeError("database connection failed")
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_tool)
+    _tools = with_tool(support_tools(), "lookup_order", handler=failing_tool)
     call = ToolCall(
         call_id="test_failing_order",
         name="lookup_order",

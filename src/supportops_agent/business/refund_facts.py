@@ -1,9 +1,9 @@
 """Verified Facts Provider: единственный доверенный путь к VerifiedRefundFacts.
 
-Читает ТОЛЬКО существующий источник заказов (`tools.lookup_order` -> ORDERS).
+Читает ТОЛЬКО источник заказов своего tenant (`tools.lookup_order(store, ...)`).
 Не вызывает LLM, не читает текст обращения / claimed_reason /
 exception_requested, не меняет бизнес-состояние и не использует
-TRACKING.last_update или created_at как дату доставки.
+tracking.last_update или created_at как дату доставки.
 
 Граница доверия: между кодом приложения и входами LLM/клиента. Объект фактов
 создаётся только здесь; orchestration не принимает факты извне.
@@ -11,6 +11,7 @@ TRACKING.last_update или created_at как дату доставки.
 
 from supportops_agent.business import support_tools as tools
 from supportops_agent.business.policy import VerifiedRefundFacts
+from supportops_agent.business.store import SupportStore
 
 
 class FactsProviderError(Exception):
@@ -29,6 +30,10 @@ class OrderNotFoundError(FactsProviderError):
 
 
 class VerifiedRefundFactsProvider:
+    def __init__(self, store: SupportStore | None = None):
+        # ``None`` -> NEW private seeded store (never a shared/global one).
+        self._store = store if store is not None else SupportStore()
+
     def get_order_customer_id(self, order_id: str) -> str:
         """Владелец заказа по доверенным данным (для проверки ownership)."""
 
@@ -52,10 +57,9 @@ class VerifiedRefundFactsProvider:
             provenance=provenance,
         )
 
-    @staticmethod
-    def _order(order_id: str):
+    def _order(self, order_id: str):
         try:
-            order = tools.lookup_order(order_id)
+            order = tools.lookup_order(self._store, order_id)
         except ValueError:  # пустой идентификатор
             raise OrderNotFoundError() from None
         if order is None:

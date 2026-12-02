@@ -24,7 +24,7 @@ from hermes_capabilities.supportops.authorization import (
 from collections.abc import Mapping
 
 from hermes_core.tools import ToolSpec
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS_BY_NAME
+from hermes_capabilities.supportops.tools import SUPPORT_ARGUMENT_MODELS, support_tools, tools_by_name
 
 __all__ = [
     "INVALID_ARGUMENTS_CODE",
@@ -44,15 +44,16 @@ class ToolCall(_core.ToolCall):
         if not isinstance(data, dict):
             return data
 
-        definition = SUPPORT_TOOLS_BY_NAME.get(data.get("name"))
+        name = data.get("name")
+        model = SUPPORT_ARGUMENT_MODELS.get(name) if isinstance(name, str) else None
 
-        if definition is None:
-            raise ValueError(f"Unknown tool: {data.get('name')!r}")
+        if model is None:
+            raise ValueError(f"Unknown tool: {name!r}")
 
         arguments = data.get("arguments")
 
-        if not isinstance(arguments, definition.arguments_model):
-            arguments = definition.arguments_model.model_validate(arguments)
+        if not isinstance(arguments, model):
+            arguments = model.model_validate(arguments)
 
         return {**data, "arguments": arguments}
 
@@ -68,7 +69,8 @@ def execute_tool_call(
 ) -> ToolResult:
     """Authorize, then execute a validated tool call (see ``hermes_core.executor``)."""
 
-    registry = SUPPORT_TOOLS_BY_NAME if registry is None else registry
+    # Без явного registry — инструменты над НОВЫМ стором (общего состояния нет).
+    registry = tools_by_name(support_tools()) if registry is None else registry
     return _core.execute_tool_call(
         call,
         registry,

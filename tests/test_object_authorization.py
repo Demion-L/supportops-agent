@@ -8,8 +8,7 @@ Tool authorization (Gate) разрешает ИСПОЛЬЗОВАТЬ инстр
 """
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -19,7 +18,8 @@ import re
 import pytest
 from pydantic import ConfigDict
 
-from supportops_agent.business import support_tools
+from supportops_agent.business import support_tools as business_tools
+from supportops_agent.business.store import SupportStore
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportTicket
@@ -67,7 +67,7 @@ def dump(result) -> str:
 # ---------- INV-01/02: флаг и регистрация ----------
 
 def test_protected_tools_require_trusted_identity():
-    flagged = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if ("trusted_customer_id" in d.trusted_params)}
+    flagged = {n for n, d in tools_by_name(support_tools()).items() if ("trusted_customer_id" in d.trusted_params)}
     # M04/F-7 (AC2 clarification): create_support_case also needs trusted identity.
     assert flagged == {*PROTECTED, "check_refund_eligibility", "create_support_case"}
 
@@ -185,8 +185,10 @@ def test_missing_identity_does_not_touch_storage(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("storage accessed before identity check")
 
-    monkeypatch.setattr(support_tools, "lookup_order", boom)
-    monkeypatch.setattr(support_tools, "CUSTOMERS", type("D", (), {"get": boom})())
+    monkeypatch.setattr(business_tools, "lookup_order", boom)
+    monkeypatch.setattr(SupportStore, "get_order", boom)
+    monkeypatch.setattr(SupportStore, "get_customer", boom)
+    monkeypatch.setattr(SupportStore, "get_tracking", boom)
     for name, args in (
         ("lookup_order", {"order_id": "order_001"}),
         ("lookup_customer", {"customer_id": OWNER}),
@@ -201,10 +203,10 @@ def test_foreign_check_happens_before_data_is_serialized(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("foreign data reached serialization")
 
-    monkeypatch.setattr(support_tools, "serialize_order_for_tool", boom)
+    monkeypatch.setattr(business_tools, "serialize_order_for_tool", boom)
     assert run_tool("lookup_order", order_id=FOREIGN_ORDER).output is None
 
-    monkeypatch.setattr(support_tools.mock_data, "TRACKING", type("D", (), {"get": boom})())
+    monkeypatch.setattr(SupportStore, "get_tracking", boom)
     assert run_tool("get_order_tracking", order_id=FOREIGN_ORDER).output == {
         "outcome": "order_not_found", "order_id": FOREIGN_ORDER,
     }
@@ -218,7 +220,7 @@ def test_identity_in_llm_arguments_is_rejected(name, args, field, monkeypatch):
     """extra=forbid: вызов отклоняется валидатором, handler не выполняется."""
 
     handler_calls = []
-    _tools = with_tool(SUPPORT_TOOLS, name, handler=lambda **kw: handler_calls.append(kw))
+    _tools = with_tool(support_tools(), name, handler=lambda **kw: handler_calls.append(kw))
     item = _Call("c1", name, json.dumps({**args, field: FOREIGN_CUSTOMER}))
 
     agent, llm_context, trace = _run_agent([item], tools=_tools)
@@ -271,13 +273,13 @@ def test_executor_overrides_identity_injected_past_validation(name, args, monkey
     """Даже при обходе валидации LLM-значение не заменяет доверенную identity."""
 
     captured = {}
-    real_handler = SUPPORT_TOOLS_BY_NAME[name].handler
+    real_handler = tools_by_name(support_tools())[name].handler
 
     def spy(**kwargs):
         captured.update(kwargs)
         return real_handler(**kwargs)
 
-    _tools = with_tool(SUPPORT_TOOLS, name, handler=spy)
+    _tools = with_tool(support_tools(), name, handler=spy)
     call = _permissive_call(name, args, injected=FOREIGN_CUSTOMER)
 
     res = execute_tool_call(call, support_agent_context(), trusted_customer_id=OWNER, registry=tools_by_name(_tools))
@@ -315,11 +317,11 @@ def test_trusted_identity_is_compared_exactly():
 
 
 def test_ownership_helper_contract():
-    assert support_tools.get_owned_order("order_001", OWNER).order_id == "order_001"
-    assert support_tools.get_owned_order(FOREIGN_ORDER, OWNER) is None
-    assert support_tools.get_owned_order(MISSING_ORDER, OWNER) is None
-    assert support_tools.get_owned_order("order_001", None) is None
-    assert support_tools.get_owned_order("order_001", "") is None
+    assert business_tools.get_owned_order(SupportStore(), "order_001", OWNER).order_id == "order_001"
+    assert business_tools.get_owned_order(SupportStore(), FOREIGN_ORDER, OWNER) is None
+    assert business_tools.get_owned_order(SupportStore(), MISSING_ORDER, OWNER) is None
+    assert business_tools.get_owned_order(SupportStore(), "order_001", None) is None
+    assert business_tools.get_owned_order(SupportStore(), "order_001", "") is None
 
 
 # ---------- Полная цепочка SupportAgent: LLM-контекст и trace ----------
@@ -351,14 +353,14 @@ class _Client:
         self.responses = _Responses(responses)
 
 
-def _run_agent(function_calls, *, message="please help", customer_id=OWNER, tools=SUPPORT_TOOLS):
+def _run_agent(function_calls, *, message="please help", customer_id=OWNER, tools=None):
     client = _Client(
         [
             _Response("r1", output=function_calls),
             _Response("r2", output_text="done"),
         ]
     )
-    agent = SupportAgent(client, context=support_agent_context(), tools=tools)
+    agent = SupportAgent(client, context=support_agent_context(), **({} if tools is None else {"tools": tools}))
     ticket = SupportTicket(ticket_id="t1", customer_id=customer_id, message=message)
     agent.run(ticket)
     llm_context = json.dumps(client.responses.calls[1], default=str)
@@ -436,9 +438,9 @@ def test_refund_ownership_semantics_unchanged():
 
 
 def test_internal_lookup_order_keeps_raw_semantics_for_refund_chain():
-    order = support_tools.lookup_order(FOREIGN_ORDER)  # внутренняя функция: без ownership
+    order = business_tools.lookup_order(SupportStore(), FOREIGN_ORDER)  # внутренняя функция: без ownership
     assert order is not None and order.customer_id == FOREIGN_CUSTOMER
-    assert support_tools.lookup_order(MISSING_ORDER) is None
+    assert business_tools.lookup_order(SupportStore(), MISSING_ORDER) is None
 
 
 @pytest.mark.parametrize("name", PROTECTED)
@@ -478,9 +480,10 @@ def _forbid_storage(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("storage accessed without valid trusted identity")
 
-    monkeypatch.setattr(support_tools, "lookup_order", boom)
-    monkeypatch.setattr(support_tools, "CUSTOMERS", type("D", (), {"get": boom})())
-    monkeypatch.setattr(support_tools.mock_data, "TRACKING", type("D", (), {"get": boom})())
+    monkeypatch.setattr(business_tools, "lookup_order", boom)
+    monkeypatch.setattr(SupportStore, "get_order", boom)
+    monkeypatch.setattr(SupportStore, "get_customer", boom)
+    monkeypatch.setattr(SupportStore, "get_tracking", boom)
 
 
 @pytest.mark.parametrize("trusted", BAD_IDENTITIES, ids=repr)
@@ -497,9 +500,9 @@ def test_invalid_identity_denies_via_executor_without_storage(monkeypatch, name,
 def test_direct_handlers_deny_without_valid_identity(monkeypatch, trusted):
     _forbid_storage(monkeypatch)
     kw = {} if trusted is _MISSING else {"trusted_customer_id": trusted}
-    assert support_tools.lookup_order_for_tool("order_001", **kw) == IDENTITY_REQUIRED
-    assert support_tools.lookup_customer(OWNER, **kw) == IDENTITY_REQUIRED
-    assert support_tools.get_order_tracking("order_001", **kw) == IDENTITY_REQUIRED
+    assert business_tools.lookup_order_for_tool(SupportStore(), "order_001", **kw) == IDENTITY_REQUIRED
+    assert business_tools.lookup_customer(SupportStore(), OWNER, **kw) == IDENTITY_REQUIRED
+    assert business_tools.get_order_tracking(SupportStore(), "order_001", **kw) == IDENTITY_REQUIRED
 
 
 # ---------- G-1: отказ из-за identity не выглядит как подтверждение ----------

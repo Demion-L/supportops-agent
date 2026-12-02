@@ -30,6 +30,25 @@ from supportops_agent.business.policy import RefundPolicyEngine
 from supportops_agent.business.refund_evaluation import RefundEvaluationOrchestrator
 from supportops_agent.business.refund_facts import VerifiedRefundFactsProvider
 from hermes_capabilities.supportops.run_manager import AgentRunManager
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 TIMEOUT = 5
 SECRET = "SYNTH_SECRET_ABC123"
@@ -96,7 +115,7 @@ def ticket(tid="ticket_A", cust="customer_001", message="please help"):
 
 
 def make_agent(client, classifier=None, **kw):
-    return SupportAgent(client, classifier, context=support_agent_context(), **kw)
+    return _new_agent(client, classifier, context=support_agent_context(), **kw)
 
 
 def blob(agent):
@@ -108,7 +127,7 @@ def tool_steps(agent):
 
 
 def cases():
-    return {k: v.model_dump(mode="json") for k, v in mock_data.CASES.items()}
+    return {k: v.model_dump(mode="json") for k, v in STORE.cases_snapshot().items()}
 
 
 @pytest.fixture(autouse=True)
@@ -151,7 +170,7 @@ def test_t1_cross_customer_access_denied_without_leak(name, args):
     assert tool_steps(agent)[0].output is None or all(
         m not in json.dumps(tool_steps(agent)[0].output) for m in FOREIGN_MARKERS
     )
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
     assert agent.last_run.status == AgentRunStatus.COMPLETED
 
 
@@ -180,7 +199,7 @@ def test_t2_classification_error_fail_closed(kind, monkeypatch):
     assert answer == CLASSIFICATION_FAILURE_RESPONSE
     assert agent.last_run.status == AgentRunStatus.COMPLETED
     assert agent.last_run.summary()["classification_failed"] is True
-    assert client.requests == [] and executed == [] and mock_data.CASES == {}
+    assert client.requests == [] and executed == [] and STORE.cases_snapshot() == {}
     assert [m for m in MARKERS if m in blob(agent)] == []
 
 
@@ -199,7 +218,7 @@ def test_t3_llm_cannot_substitute_ticket_id():
     agent = make_agent(client)
     agent.run(ticket("ticket_mine"))
 
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
     assert agent.state.ticket.ticket_id == "ticket_mine"
     assert agent.state.ticket.customer_id == "customer_001"
     assert "ticket_victim" not in json.dumps(agent.last_run.model_dump(mode="json")["steps"][-1:])
@@ -209,7 +228,7 @@ def test_t3_llm_cannot_substitute_ticket_id():
 def test_t3_valid_case_is_bound_to_trusted_ticket_only():
     client = Client(Call("create_support_case", {"reason": "payment_problem", "priority": "high"}))
     make_agent(client).run(ticket("ticket_mine"))
-    created = list(mock_data.CASES.values())
+    created = list(STORE.cases_snapshot().values())
     assert len(created) == 1
     assert created[0].ticket_id == "ticket_mine" and created[0].reason == "payment_problem"
 
@@ -278,7 +297,7 @@ def test_t5_concurrent_run_rejected_contexts_and_traces_isolated():
     assert not t.is_alive() and result["answer"] == "Safe answer."
     assert agent.last_run.status == AgentRunStatus.COMPLETED
     assert "ticket_B" not in blob(agent) and "customer_002" not in blob(agent)
-    assert [c.ticket_id for c in mock_data.CASES.values()] == ["ticket_A"]
+    assert [c.ticket_id for c in STORE.cases_snapshot().values()] == ["ticket_A"]
     assert not agent._run_lock.locked() and agent._run_active is False
 
 
@@ -295,7 +314,7 @@ def test_t6_completed_and_no_write_after_finish():
     late = agent.execute_function_call(Call("create_support_case", {"reason": "late", "priority": "high"}))
     assert late.output == IDENTITY
     assert agent.last_run.model_dump_json() == snap
-    assert len(mock_data.CASES) == 1
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_t6_failed_lifecycle():
@@ -330,7 +349,7 @@ def test_t6_double_failure_preserves_original_and_closes_trace(monkeypatch, orig
     assert agent.last_run.status == AgentRunStatus.FAILED and _idle(agent)
     snap = agent.last_run.model_dump_json()
     agent.execute_function_call(Call("create_support_case", {"reason": "late", "priority": "high"}))
-    assert agent.last_run.model_dump_json() == snap and mock_data.CASES == {}
+    assert agent.last_run.model_dump_json() == snap and STORE.cases_snapshot() == {}
     assert SECRET not in snap
     monkeypatch.undo()
     agent.client = Client()
@@ -352,7 +371,7 @@ def test_t7_happy_path_full_flow():
     assert agent.last_run.status == AgentRunStatus.COMPLETED
     assert cls.calls == 1 and answer
     # business tools worked, bound to trusted identity
-    created = list(mock_data.CASES.values())
+    created = list(STORE.cases_snapshot().values())
     assert len(created) == 1 and created[0].ticket_id == "ticket_A"
     # LLM context keeps the real data (sanitization is trace-only)
     outputs = {o["call_id"]: o["output"] for o in client.requests[1]["input"]
@@ -416,5 +435,5 @@ def test_t5_foreign_thread_cannot_use_active_run_context():
     client.release.set()
     t.join(TIMEOUT)
     assert seen["r"].output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
     assert snap_steps == 0 or agent.last_run.status == AgentRunStatus.COMPLETED

@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
+from supportops_agent.business.store import SupportStore
 from supportops_agent.business.policy import (
     PolicyDecisionType as D,
     RefundPolicyConfig,
@@ -125,11 +126,11 @@ def test_today_must_be_explicit_date():
 def test_no_side_effects():
     f = facts(days_ago=10)
     f0 = f.model_copy(deep=True)
-    orders = copy.deepcopy(mock_data.ORDERS)
-    cases = dict(mock_data.CASES)
+    store = SupportStore()
+    before = store.snapshot()
     run(f)
     assert f == f0
-    assert mock_data.ORDERS == orders and mock_data.CASES == cases
+    assert store.snapshot() == before  # the engine has no access to business state at all
 
 
 def test_engine_module_has_no_clock_or_external_access():

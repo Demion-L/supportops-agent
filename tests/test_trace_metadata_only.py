@@ -6,8 +6,7 @@
 """
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -62,9 +61,9 @@ def _ticket(message="please help", ticket_id="ticket_A", customer="customer_001"
     return SupportTicket(ticket_id=ticket_id, customer_id=customer, message=message)
 
 
-def _run(*calls, message="please help", handler=None, tools=SUPPORT_TOOLS):
+def _run(*calls, message="please help", handler=None, tools=None):
     client = _Client(*calls)
-    agent = SupportAgent(client, context=support_agent_context(), tools=tools)
+    agent = _new_agent(client, context=support_agent_context(), tools=tools if tools is not None else support_tools(STORE))
     agent.run(_ticket(message))
     return agent, client
 
@@ -152,7 +151,7 @@ def test_tool_output_email_not_in_trace_but_in_llm_context():
 
 # 8. произвольная строка в результате инструмента
 def test_arbitrary_tool_output_string_not_in_trace(monkeypatch):
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lambda **_: {"note": SECRET, "mail": EMAIL, "nested": {"c": CARD}})
+    _tools = with_tool(support_tools(STORE), "lookup_order", handler=lambda **_: {"note": SECRET, "mail": EMAIL, "nested": {"c": CARD}})
     agent, client = _run(_Call("lookup_order", {"order_id": "order_001"}), tools=_tools)
     _assert_clean(agent)
     assert SECRET in json.dumps(client.requests[1]["input"])  # LLM-контекст цел
@@ -190,7 +189,7 @@ def test_bound_does_not_alter_tool_arguments_or_llm_context(monkeypatch):
         seen.update(kw)
         return {"ok": True}
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=handler)
+    _tools = with_tool(support_tools(STORE), "lookup_order", handler=handler)
     order_id = "o" * 100  # максимум схемы
     _run(_Call("lookup_order", {"order_id": order_id}), tools=_tools)
     assert seen["order_id"] == order_id
@@ -210,7 +209,7 @@ def test_completed_trace_serialization_clean_end_to_end():
 # 12. неизвестный инструмент
 def test_unknown_tool_name_never_reaches_trace():
     client = _Client(_Call(SECRET, {"order_id": "x"}))
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     with pytest.raises(Exception):
         agent.run(_ticket())
     _assert_clean(agent)
@@ -225,7 +224,7 @@ def test_untrusted_tool_name_label_is_fixed():
 
 
 def test_direct_execute_function_calls_unknown_tool_label():
-    agent = SupportAgent(_Client(), context=support_agent_context())
+    agent = _new_agent(_Client(), context=support_agent_context())
     from hermes_capabilities.supportops.run_manager import AgentRunManager
 
     agent.run_manager = AgentRunManager("t")
@@ -256,14 +255,14 @@ def test_trusted_ticket_binding_still_enforced(monkeypatch):
     agent, _ = _run(
         _Call("create_support_case", {"reason": "damaged", "priority": "high"}),
     )
-    assert [c.ticket_id for c in mock_data.CASES.values()] == ["ticket_A"]
+    assert [c.ticket_id for c in STORE.cases_snapshot().values()] == ["ticket_A"]
     _assert_clean(agent)
 
 
 # denied / error пути не добавляют сырых данных
 def test_authorization_denied_path_has_only_codes():
     client = _Client(_Call("lookup_order", {"order_id": SECRET}))
-    agent = SupportAgent(client, context=None)
+    agent = _new_agent(client, context=None)
     agent.run(_ticket())
     _assert_clean(agent)
     step = _tool_steps(agent)[0]
@@ -281,7 +280,7 @@ def test_reason_code_closed_set(monkeypatch):
     monkeypatch.setattr(SupportAgent, "execute_function_call", lambda self, item: result)
     from hermes_capabilities.supportops.run_manager import AgentRunManager
 
-    agent = SupportAgent(_Client(), context=support_agent_context())
+    agent = _new_agent(_Client(), context=support_agent_context())
     agent.run_manager = AgentRunManager("t")
     agent.execute_function_calls([_Call("lookup_order", {"order_id": "order_001"})])
     assert SECRET not in _trace(agent)
@@ -294,7 +293,7 @@ def test_untrusted_tool_name_replaced_in_recorded_step(monkeypatch):
 
     result = ToolResult(call_id="c", name="lookup_order", error="e", error_type="invalid_arguments")
     monkeypatch.setattr(SupportAgent, "execute_function_call", lambda self, item: result)
-    agent = SupportAgent(_Client(), context=support_agent_context())
+    agent = _new_agent(_Client(), context=support_agent_context())
     agent.run_manager = AgentRunManager("t")
     agent.execute_function_calls([_Call(SECRET, {"a": 1})])
     assert SECRET not in _trace(agent)
@@ -329,7 +328,7 @@ def test_bounder_failure_does_not_replace_classification_error(monkeypatch):
             raise ClassificationError("api_error", "x")
 
     monkeypatch.setattr(agent_module, "_bound_value", lambda *a, **k: 1 / 0)
-    agent = SupportAgent(_Client(), _Cls(), context=support_agent_context())
+    agent = _new_agent(_Client(), _Cls(), context=support_agent_context())
     answer = agent.run(_ticket())
     assert answer == agent_module.CLASSIFICATION_FAILURE_RESPONSE
     assert agent.last_run.status == AgentRunStatus.COMPLETED
@@ -349,6 +348,25 @@ from hermes_capabilities.supportops.authorization import (  # noqa: E402
     AuthorizationReason,
     AuthorizationResult,
 )
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 
 def _classification(order_id=None, reason=None, intents=(TicketIntent.REFUND_REQUEST,)):
@@ -390,7 +408,7 @@ def _final(agent):
 # 1. секрет в финальном ответе: клиент получает ответ, trace — только метаданные
 def test_final_answer_secret_not_in_trace_but_returned_to_client():
     client = _UsageClient(None, text=f"Hi {SECRET} {EMAIL}")
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     answer = agent.run(_ticket())
     assert answer == f"Hi {SECRET} {EMAIL}"  # 15. клиентский ответ цел
     _assert_clean(agent)
@@ -404,7 +422,7 @@ def test_final_answer_secret_not_in_trace_but_returned_to_client():
 def test_classification_secrets_not_in_trace_but_in_llm_context():
     cls = _classification(order_id=SECRET, reason=f"{EMAIL} {CARD}")
     client = _Client()
-    agent = SupportAgent(client, _Cls(ClassificationResult(cls, model="gpt-4.1-mini")),
+    agent = _new_agent(client, _Cls(ClassificationResult(cls, model="gpt-4.1-mini")),
                          context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
@@ -449,7 +467,7 @@ def test_classification_diagnostics_never_raise_on_broken_object():
 def test_response_id_never_in_trace():
     cls = _classification()
     res = ClassificationResult(cls, model="gpt-4.1-mini", response_id=f"id_{SECRET}")
-    agent = SupportAgent(_UsageClient(None, rid=f"resp_{SECRET}"), _Cls(res),
+    agent = _new_agent(_UsageClient(None, rid=f"resp_{SECRET}"), _Cls(res),
                          context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
@@ -476,13 +494,13 @@ def test_usage_unknown_fields_and_invalid_metrics():
         assert agent_module._safe_usage(bad) is None
     # через реальный прогон: usage сторонних объектов не просачивается
     client = _UsageClient(_Usage(input_tokens=1, output_tokens=2, total_tokens=3, junk=SECRET))
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
     assert agent.last_run.summary()["total_tokens"] == 3
     # невалидный total: summary не падает
     client = _UsageClient(_Usage(input_tokens=1, output_tokens=2, total_tokens=SECRET))
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
     assert agent.last_run.summary()["total_tokens"] is None
@@ -496,7 +514,7 @@ def test_policy_reason_code_secret_not_in_error_or_trace():
                 decision=AuthorizationDecision.DENY, reason_code=SECRET)
 
     client = _Client(_Call("lookup_order", {"order_id": "order_001"}))
-    agent = SupportAgent(client, context=support_agent_context(), policy=_EvilPolicy())
+    agent = _new_agent(client, context=support_agent_context(), policy=_EvilPolicy())
     agent.run(_ticket())
     _assert_clean(agent)
     step = _tool_steps(agent)[0]
@@ -506,7 +524,7 @@ def test_policy_reason_code_secret_not_in_error_or_trace():
 
 def test_policy_valid_reason_unchanged_and_allow_not_affected():
     client = _Client(_Call("lookup_order", {"order_id": "order_001"}))
-    agent = SupportAgent(client, context=None)
+    agent = _new_agent(client, context=None)
     agent.run(_ticket())
     assert "MISSING_CONTEXT" in _tool_steps(agent)[0].error
     agent, _ = _run(_Call("lookup_order", {"order_id": "order_001"}))
@@ -525,7 +543,7 @@ def test_success_workflow_full_serialization_and_summary():
 def test_degraded_classification_contract_preserved():
     exc = ClassificationError("api_error", f"{SECRET} {EMAIL}")
     client = _Client()
-    agent = SupportAgent(client, _Cls(exc=exc), context=support_agent_context())
+    agent = _new_agent(client, _Cls(exc=exc), context=support_agent_context())
     answer = agent.run(_ticket())
     assert answer == agent_module.CLASSIFICATION_FAILURE_RESPONSE
     assert client.requests == []  # нет LLM/tool-вызовов
@@ -542,7 +560,7 @@ def test_degraded_classification_contract_preserved():
 
 # 11. unexpected classification failure
 def test_unexpected_classification_failure_clean_and_propagated():
-    agent = SupportAgent(_Client(), _Cls(exc=RuntimeError(SECRET)),
+    agent = _new_agent(_Client(), _Cls(exc=RuntimeError(SECRET)),
                          context=support_agent_context())
     with pytest.raises(RuntimeError):
         agent.run(_ticket())
@@ -552,7 +570,7 @@ def test_unexpected_classification_failure_clean_and_propagated():
 
 # 12. authorization denied — полный trace без маркеров (см. также выше)
 def test_authorization_denied_full_trace_clean():
-    agent = SupportAgent(_Client(_Call("lookup_order", {"order_id": SECRET})), context=None)
+    agent = _new_agent(_Client(_Call("lookup_order", {"order_id": SECRET})), context=None)
     agent.run(_ticket(message=f"{SECRET} {EMAIL}"))
     _assert_clean(agent)
 
@@ -560,7 +578,7 @@ def test_authorization_denied_full_trace_clean():
 # model: сторонняя строка не попадает в trace
 def test_third_party_model_name_not_in_trace():
     res = ClassificationResult(_classification(), model=f"model_{SECRET}")
-    agent = SupportAgent(_Client(), _Cls(res), context=support_agent_context())
+    agent = _new_agent(_Client(), _Cls(res), context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
 
@@ -570,7 +588,7 @@ def test_classification_usage_sanitized_in_trace():
         _classification(), model="gpt-4.1-mini",
         usage={"input_tokens": 1, "output_tokens": 2, "total_tokens": 3, "note": SECRET},
     )
-    agent = SupportAgent(_Client(), _Cls(res), context=support_agent_context())
+    agent = _new_agent(_Client(), _Cls(res), context=support_agent_context())
     agent.run(_ticket())
     _assert_clean(agent)
     assert agent.last_run.steps[0].output["usage"] == {
@@ -597,7 +615,7 @@ def test_policy_decision_hostile_evaluator_not_in_trace():
         def evaluate(self, ticket, classification):
             return hostile
 
-    agent = SupportAgent(_Client(), _Cls(ClassificationResult(_classification(), model="m")),
+    agent = _new_agent(_Client(), _Cls(ClassificationResult(_classification(), model="m")),
                          context=support_agent_context(), refund_evaluator=_Ev())
     agent.run(_ticket())
     _assert_clean(agent)
@@ -634,7 +652,7 @@ def test_diagnostic_type_hostile_exception_class_name_end_to_end():
             raise boom("x")
 
     client = _Client(_Call("lookup_order", {"order_id": "order_001"}))
-    agent = SupportAgent(client, context=support_agent_context(), policy=_Raising())
+    agent = _new_agent(client, context=support_agent_context(), policy=_Raising())
     agent.run(_ticket())
     _assert_clean(agent)
     step = _tool_steps(agent)[0]
@@ -651,7 +669,7 @@ def test_diagnostic_type_syntactically_valid_secret_class_name_end_to_end(caplog
             raise boom("x")
 
     client = _Client(_Call("lookup_order", {"order_id": "order_001"}))
-    agent = SupportAgent(client, context=support_agent_context(), policy=_Raising())
+    agent = _new_agent(client, context=support_agent_context(), policy=_Raising())
     with caplog.at_level("DEBUG"):
         agent.run(_ticket())
     assert SECRET not in agent.last_run.model_dump_json()
