@@ -25,7 +25,7 @@ authority: authoritative
 | 00 | Genesis | COMPLETED (документы закоммичены: `f60350a`) | Идентичность, исследование, независимое ревью, Epoch II Roadmap. Hygiene — частично (см. Phase 01) |
 | 01 | Engineering Consolidation | COMPLETED (2026-11-28) | Repository Consolidation, Security Foundation, API-004 HTTP slice, Evaluation Framework, архив Agent Commons, Codebase Organization, Technical Identity Migration (`docs/hermes/11-technical-identity-migration.md`), верифицированная baseline: полный regression на PostgreSQL 16.16 — 1376 passed, 0 failed, 0 skipped (прогон дерева worktree; исполняемый код, тесты и конфигурация `main` идентичны — проверено `git diff`). Открытые ограничения: сверка MIS-0005 / Tactical Coordinatorium (governance, не блокер), нестабильная `StorageUnavailable` на PG (не воспроизводилась в двух последних полных прогонах), старые плоские пути импорта и `supportops_service` не сохранены |
 | 02 | Modular Execution Core | COMPLETED (опубликована в `origin/main` @ `6828502`, 2026-11-28; тег `hermes-core-contracts-v1` опубликован) | Stories `HERMES-E2P02-01…07` COMPLETED. HX-1 (Phase 02 часть): CONFIRMED в границах эксперимента — 2 домена через общее ядро; PG 16: 1533 passed, 0 failed, 0 skipped (`docs/hermes/phase02/PHASE-02-VALIDATION.md`). Tenant isolation и универсальность для произвольных доменов не заявляются (Phase 03). Отложенные решения: `docs/hermes/phase02/CONTRACT-PROPOSALS-v1.1.md` |
-| 03 | Multi-Tenant Orchestration | IN PROGRESS — G0 (Contract Freeze) | План утверждён владельцем (решения D1–D12): `docs/hermes/phase03/PHASE-03-PLAN.md`, `ADR-001-tenancy-contracts.md`, критерии HX-1 Multi-Tenant `HX1-MT-CRITERIA.md`. Stories `HERMES-E2P03-01…08` (`context/planned/`). Реализация Stories 02–08 — после G0. Tenant isolation **не** объявлена подтверждённой (до HX-1-MT) |
+| 03 | Multi-Tenant Orchestration | IN PROGRESS — G0 (Contract Freeze) COMPLETED (`354d095`, теги `hermes-core-contracts-v1.1`, `hermes-tenancy-contracts-v1`; не опубликованы); реализация Stories 02/04 (Клод 1), 03/06 (Клод 2), 05/07 (Клод 3) начата | План утверждён владельцем (решения D1–D12): `docs/hermes/phase03/PHASE-03-PLAN.md`, `ADR-001-tenancy-contracts.md`, критерии HX-1 Multi-Tenant `HX1-MT-CRITERIA.md`. Stories `HERMES-E2P03-01…08` (`context/planned/`). Реализация Stories 02–08 — после G0 (разрешена владельцем). D13–D20: `docs/hermes/phase03/DECISIONS-D13-D20.md`. Tenant isolation **не** объявлена подтверждённой (до HX-1-MT) |
 | 04 | AI Dispatcher | PLANNED | |
 | 05 | Communication & Integration | PLANNED | Email — высокий внешний риск, не в первый эксперимент |
 | 06 | Agent Delegation | PLANNED | KAIROS — спецификаций в репозитории нет |
@@ -57,6 +57,13 @@ authority: authoritative
   STC Integration Experiment; End-to-End Business Composition.
 - **10:** Tenant Provisioning; Secrets Management; Operational Security; Resource Limits & Quotas; Data Retention & Privacy;
   Deployment; Operational Monitoring; Backup & Recovery; Commercial Pilot.
+
+## Сквозные направления (D13, D17–D20) — предложения, не фазы
+
+Не создают фаз и Stories, не перенумеровывают EVAL; scope текущих Stories не расширяется. Подробности — `docs/hermes/phase03/DECISIONS-D13-D20.md`.
+
+- **Secure Tool Execution (D13/D14/D15/D17):** Phase 03 — внутри Stories 02/05/07 (object-level поведенческие тесты, SEC-004); решение по Untrusted Tool Results — не позже Phase 05; Credential Isolation — предусловие реальных интеграций (Phase 05), полный Secrets Management — Phase 10.
+- **Evaluation Harness Evolution и Dataset Engineering (D18/D19):** сквозные; Live Evaluation (EVAL-002) — Phase 08 (D20), WP2 не утверждён, EVAL-003 без изменений.
 
 ## Сопоставление существующих Stories с Epoch II (идентификаторы и история сохраняются)
 

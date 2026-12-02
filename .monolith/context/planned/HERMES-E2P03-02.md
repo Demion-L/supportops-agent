@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P03-02 — Trusted Tenant Execution Context
 
 **Phase:** E2-Phase 03 — Multi-Tenant Orchestration ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** READY
+**Status:** IN PROGRESS (Клод 1; реализация начата после G0)
 **Owner session:** Клод 1
 **Start:** после G0
 **Plan:** `docs/hermes/phase03/PHASE-03-PLAN.md`; контракты `docs/hermes/phase03/ADR-001-tenancy-contracts.md`; критерии `docs/hermes/phase03/HX1-MT-CRITERIA.md`

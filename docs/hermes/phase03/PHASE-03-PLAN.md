@@ -3,7 +3,7 @@
 Статус: **УТВЕРЖДЁН владельцем (решения D1–D12, директива «G0 — Contract Freeze»).** Реализация Stories 02–08 стартует после G0. Контракты G0 — `ADR-001-tenancy-contracts.md`; критерии — `HX1-MT-CRITERIA.md`; пакеты — `WP-CLAUDE-2-service.md`, `WP-CLAUDE-3-domain.md`.
 
 ### Решения владельца (применены)
-D1 профили, без combined (P6 сохранён) · D2 аддитивный P3, тег v1 сохранён, новый идентификатор `hermes-core-contracts-v1.1` · D3 конфигурация в PG, версия привязана к run · D4 in-memory tenant-сторы (не персистентны) · D5 RLS отложен; application-level изоляция; статические проверки ≠ БД-изоляция · D6 минимальный RunExecutor · D7 необязательный `profile` (семантика — ADR §5) · D8 trace persistence вне scope · D9 FK на `tenants` в 0002 с backfill, без каскадов · D10 тег v1 опубликован (`52f3beb`) · D11 worktree после G0 · D12 коммит плана и актуализация governance.
+D1 профили, без combined (P6 сохранён) · D2 аддитивный P3, тег v1 сохранён, новый идентификатор `hermes-core-contracts-v1.1` · D3 конфигурация в PG, версия привязана к run · D4 in-memory tenant-сторы (не персистентны) · D5 RLS отложен; application-level изоляция; статические проверки ≠ БД-изоляция · D6 минимальный RunExecutor · D7 необязательный `profile` (семантика — ADR §5) · D8 trace persistence вне scope · D9 FK на `tenants` в 0002 с backfill, без каскадов · D10 тег v1 опубликован (`52f3beb`) · D11 worktree после G0 · D12 коммит плана и актуализация governance. D13–D20 (Secure Tool Execution, Object-Level Authorization, Untrusted Tool Results, FK, Credential Isolation, Evaluation) — `DECISIONS-D13-D20.md`.
 Уточнения G0 относительно исходного плана: `TenantComposer` и `RunExecutor` оформлены портами; критерии T1–T12 уточнены (T2 = execution profiles, T6 = состояние, T3 владеет стендом Клод 1); Property Maintenance читает `customer_id`/`order_id` как resident/unit (L-1).
 База: `main` = `origin/main` = `6828502` (Phase 02 опубликована обычным fast-forward push, 22 коммита; force не использовался).
 Режим сессии: exploration → planning (исходный код не изменялся; единственная мутация — этот документ).
@@ -151,7 +151,7 @@ Baseline: ветка `e2/phase03-integration` от `main@6828502` (Клод 1). 
 ## 10. Изменения persistence (миграция `0002`)
 * `tenants(tenant_id PK, status, default_profile, created_at)`; `tenant_configs(tenant_id, version, config jsonb, config_hash, created_at, PK(tenant_id, version))` — append-only триггер, как у `tickets`.
 * `runs.execution_profile text`, `runs.config_version int` (последний — при claim; существующий `runs_guard` допускает).
-* Бэкфилл `tenants` из `api_credentials`/`tickets`; FK на `tenants` — D9 (по умолчанию отложить до hardening, чтобы не ломать фикстуры).
+* Бэкфилл `tenants` из `api_credentials`/`tickets`; FK на `tenants` — D9/D16: **реализуются в миграции `0002`** (Клод 2) с корректным backfill, без `CASCADE`; не откладываются до hardening (см. `DECISIONS-D13-D20.md`; прежняя формулировка «по умолчанию отложить» отменена).
 * Не меняется: tickets/idempotency/credentials, схема claim/lease (колонки уже есть). Бизнес-данные tenant в Phase 03 — in-memory за протоколом (D4).
 
 ## 11. Риски безопасности
@@ -168,7 +168,7 @@ Baseline: ветка `e2/phase03-integration` от `main@6828502` (Клод 1). 
 11. Выбор профиля клиентом — только среди профилей собственного tenant; неизвестное → 422.
 
 ## 12. Решения владельца
-D1 профили вместо единого combined-профиля для C (P6 → Phase 04) · D2 разрешить аддитивную правку ядра для P3 и тег `v1.1` · D3 конфигурация tenant в PG (рекомендуется) · D4 бизнес-данные Phase 03 in-memory за протоколом · D5 RLS/отдельная схема — не в Phase 03 · D6 границы минимального `RunExecutor` (один процесс, одна попытка) · D7 опциональное поле `profile` в API (аддитивно) · D8 персистентность trace и endpoint `trace:read` — вне Phase 03 · D9 FK на `tenants` сейчас или позже · D10 публикация тега `hermes-core-contracts-v1` на origin (локален, не опубликован; тег — внешний артефакт) · D11 разрешение на создание worktree Клодов 2/3 · D12 разрешение на commit этого документа и обновление Roadmap.
+D1 профили вместо единого combined-профиля для C (P6 → Phase 04) · D2 разрешить аддитивную правку ядра для P3 и тег `v1.1` · D3 конфигурация tenant в PG (рекомендуется) · D4 бизнес-данные Phase 03 in-memory за протоколом · D5 RLS/отдельная схема — не в Phase 03 · D6 границы минимального `RunExecutor` (один процесс, одна попытка) · D7 опциональное поле `profile` в API (аддитивно) · D8 персистентность trace и endpoint `trace:read` — вне Phase 03 · D9 FK на `tenants` — **решено: сейчас, в `0002` (D16)** · D10 публикация тега `hermes-core-contracts-v1` на origin (локален, не опубликован; тег — внешний артефакт) · D11 разрешение на создание worktree Клодов 2/3 · D12 разрешение на commit этого документа и обновление Roadmap.
 
 ## 13. Governance
 * Roadmap (`roadmap-epoch-2-hermes.md`) Phase 03 «READY»; фокус Roadmap (Trusted Execution Context; Tenant Capability Configuration; Tenant-Scoped Data Access; Tenant-Scoped Authorization; Service-to-Runtime Bridge; Cross-Tenant Security Evaluation; Validation) полностью покрывается Stories 02–08; `SUPPORTOPS-SEC-004` (PLANNED, Phase 03) сопоставлена со Story 07.
