@@ -35,3 +35,11 @@ def test_short_name_inside_a_uuid_request_id_is_not_an_echo():
     text = json.dumps({"request_id": rid, "error": {"code": "validation_error"}})
     assert "a-b" in text and "a-b" not in strip_generated_ids(text)
     assert "a-b" in strip_generated_ids(text + ' "profile": "a-b"')
+
+
+def test_marker_inside_timestamps_and_durations_is_not_a_leak_but_real_leaks_remain():
+    noisy = ('{"started_at":"2026-12-02T10:11:12.129990+00:00","finished_at":"2026-12-02T10:11:12.129991Z",'
+             '"duration_ms":0.12999,"total_ms": 12999.5}')
+    assert MARKER in noisy and not _leaks(noisy)
+    assert _leaks(noisy + ' "amount_cents": 12999')
+    assert _leaks(noisy + ' "note": "paid 12999"')
