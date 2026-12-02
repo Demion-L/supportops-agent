@@ -6,7 +6,9 @@ XPASS(strict) = failure, forcing the owner to remove the marker. Nothing here cl
 
 import pytest
 
-from tests.tenancy.hx1_criteria import CRITERIA
+import pathlib
+
+from tests.tenancy.hx1_criteria import CRITERIA, IMPLEMENTED, STAND_READY
 
 
 def _case(tid):
@@ -17,7 +19,7 @@ def _case(tid):
     )
 
 
-@pytest.mark.parametrize("tid", [_case(t) for t in CRITERIA])
+@pytest.mark.parametrize("tid", [_case(t) for t in CRITERIA if t not in IMPLEMENTED])
 def test_criterion(tid):
     raise NotImplementedError(tid)
 
@@ -25,3 +27,11 @@ def test_criterion(tid):
 def test_catalogue_is_complete_and_owned():
     assert list(CRITERIA) == [f"T{i}" for i in range(1, 13)]
     assert all(len(v) == 4 and all(v) for v in CRITERIA.values())
+
+
+def test_implemented_criteria_point_at_existing_checks():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    refs = [v[:2] for v in IMPLEMENTED.values()] + list(STAND_READY.values())
+    for path, name in refs:
+        assert f"def {name}(" in (root / path).read_text(), (path, name)
+    assert set(IMPLEMENTED) <= set(CRITERIA) and set(STAND_READY) <= set(CRITERIA)
