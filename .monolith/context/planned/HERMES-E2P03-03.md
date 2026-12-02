@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P03-03 — Tenant Capability Configuration
 
 **Phase:** E2-Phase 03 — Multi-Tenant Orchestration ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** READY
+**Status:** COMPLETED (Phase 03 closed 2026-12-02; HX-1-MT CONFIRMED within declared boundaries, D45; evidence: docs/hermes/phase03/PHASE-03-FINAL-EVIDENCE.md)
 **Owner session:** Клод 2 (repo, миграция 0002) + Клод 1 (модель, готова в G0)
 **Start:** после G0
 **Plan:** `docs/hermes/phase03/PHASE-03-PLAN.md`; контракты `docs/hermes/phase03/ADR-001-tenancy-contracts.md`; критерии `docs/hermes/phase03/HX1-MT-CRITERIA.md`

@@ -7,7 +7,7 @@ authority: proposal
 # HERMES-E2P03-01 — Baseline & Tenancy Contracts
 
 **Phase:** E2-Phase 03 — Multi-Tenant Orchestration ([roadmap](../maps/roadmap-epoch-2-hermes.md))
-**Status:** COMPLETED (G0)
+**Status:** COMPLETED (G0; Phase 03 closed 2026-12-02, D45)
 **Owner session:** Клод 1
 **Start:** G0 (этот коммит)
 **Plan:** `docs/hermes/phase03/PHASE-03-PLAN.md`; контракты `docs/hermes/phase03/ADR-001-tenancy-contracts.md`; критерии `docs/hermes/phase03/HX1-MT-CRITERIA.md`
