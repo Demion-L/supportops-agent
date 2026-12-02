@@ -39,7 +39,61 @@ def test_short_name_inside_a_uuid_request_id_is_not_an_echo():
 
 def test_marker_inside_timestamps_and_durations_is_not_a_leak_but_real_leaks_remain():
     noisy = ('{"started_at":"2026-12-02T10:11:12.129990+00:00","finished_at":"2026-12-02T10:11:12.129991Z",'
-             '"duration_ms":0.12999,"total_ms": 12999.5}')
+             '"duration_ms":0.12999}')
     assert MARKER in noisy and not _leaks(noisy)
+    assert _leaks('"total_ms": 12999.5')           # only the trace's own duration_ms is exempt
     assert _leaks(noisy + ' "amount_cents": 12999')
     assert _leaks(noisy + ' "note": "paid 12999"')
+
+
+# ---- reliability review: the exemption must not mask real leaks -------------------------------------
+import random
+
+from hermes_core.trace import AgentRun, AgentStep, AgentStepType
+
+
+def _v4(rng):
+    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
+
+
+def test_statistics_raw_check_flakes_on_random_ids_stripped_check_never_does_and_never_misses():
+    rng = random.Random(20261202)
+    raw_false_positives = stripped_false_positives = missed = 0
+    for _ in range(100_000):
+        clean = json.dumps({"run_id": _v4(rng), "step_id": _v4(rng)})
+        leaky = clean + '{"amount_cents": 12999}'
+        raw_false_positives += MARKER in clean
+        stripped_false_positives += _leaks(clean)
+        missed += not _leaks(leaky)
+    assert raw_false_positives > 0           # the original check really was unreliable (fixed seed)
+    assert stripped_false_positives == 0 and missed == 0
+
+
+def test_user_data_and_tool_results_are_never_exempt():
+    cases = [
+        '{"output": {"amount_cents": 12999}, "started_at": "2026-12-02T10:11:12.129990Z"}',   # tool result
+        '{"input": {"message": "my order total is 12999"}}',                                  # user text
+        '{"created_at": "2026-12-02T10:11:12+02:00", "ref": "12999"}',                         # other zone / no fraction
+        '{"note_ms": 12999, "duration_ms": 1}',                                               # not the trace latency key
+        "ref 12999ABCD-1299-4999-8129-912999129991",                                          # upper-case / not a v4 token
+        "id 12999abc-1299-1999-8129-912999129991",                                            # not version 4
+        "email 12999@example.com",
+    ]
+    for c in cases:
+        assert _leaks(c), c
+    assert strip_generated_ids("2026-07-20") == "2026-07-20"                                  # business dates untouched
+    assert strip_generated_ids("customer john@example.com DHL-0001") == "customer john@example.com DHL-0001"
+
+
+def test_real_trace_dump_with_a_leaked_tool_result_is_detected_and_a_clean_one_is_not():
+    def dump(output):
+        step = AgentStep(step_number=1, step_type=AgentStepType.TOOL_EXECUTION, output=output,
+                         duration_ms=0.12999)
+        run = AgentRun(subject_id="s", steps=[step])
+        run.run_id = str(UNLUCKY)
+        return run.model_dump_json()
+
+    clean = dump({"outcome": "ok"})
+    assert MARKER in clean and not _leaks(clean)                       # chance hits in ids/duration: exempt
+    assert _leaks(dump({"order": {"amount_cents": 12999}}))            # real leak inside a trace step: found
+    assert _leaks(dump({"note": "12999"}))
