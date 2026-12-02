@@ -1,99 +1,112 @@
-"""D23: the leak check must neither flake on random ids nor miss a real leak."""
+"""D23 + D42: the leak check must neither flake on platform-generated randomness nor hide a real leak,
+including sensitive values that merely LOOK like technical ids, timestamps or latencies."""
 
 import json
+import random
 import uuid
 
+import pytest
+
+from hermes_core.trace import AgentRun, AgentStep, AgentStepType
 from tests.leakcheck import strip_generated_ids
 
 MARKER = "12999"
-UNLUCKY = uuid.UUID("12999abc-1299-4999-8129-912999129991")  # contains the marker twice, by chance
+UNLUCKY = uuid.UUID("12999abc-1299-4999-8129-912999129991")      # v4-shaped, contains the marker twice
+UNLUCKY_TS = "2026-12-02T10:11:12.129990Z"
 
 
 def _leaks(text: str) -> bool:
     return MARKER in strip_generated_ids(text)
 
 
-def test_marker_inside_a_generated_uuid_is_not_a_leak():
-    dump = json.dumps({"run_id": str(UNLUCKY), "step": str(uuid.UUID(int=UNLUCKY.int ^ 1))})
-    assert MARKER in dump            # the OLD substring check would fail here
-    assert not _leaks(dump)
+def _run(output=None, error=None, *, run_id=None, step_id=None):
+    step = AgentStep(step_number=1, step_type=AgentStepType.TOOL_EXECUTION, output=output, error=error,
+                     duration_ms=0.12999)
+    step.step_id = str(step_id or UNLUCKY)
+    step.started_at = step.finished_at = __import__("datetime").datetime(2026, 12, 2, 10, 11, 12, 129990,
+                                                                         tzinfo=__import__("datetime").UTC)
+    run = AgentRun(subject_id="s", steps=[step])
+    run.run_id = str(run_id or UNLUCKY)
+    run.started_at = run.finished_at = step.started_at
+    return run.model_dump_json()
 
 
-def test_real_leaks_are_still_detected_next_to_generated_ids():
-    for leak in ('{"amount_cents": 12999}', "total 129990 EUR", "order_001=12999", "x12999x"):
-        dump = json.dumps({"run_id": str(UNLUCKY)}) + leak
-        assert _leaks(dump), leak
+# ---- the exemption works where it must -------------------------------------------------------------
+def test_chance_hits_in_platform_fields_of_a_real_trace_are_exempt():
+    dump = _run({"outcome": "ok"})
+    assert MARKER in dump and not _leaks(dump)                      # run_id, step_id, timestamps, duration_ms
 
 
-def test_a_leak_embedded_in_a_uuid_lookalike_is_not_hidden():
-    assert _leaks("id-12999-id")     # not canonical UUID shape -> not stripped
+def test_http_error_body_request_id_is_exempt_only_at_its_position():
+    body = json.dumps({"error": {"code": "validation_error", "request_id": str(UNLUCKY)}})
+    assert MARKER in body and not _leaks(body)
 
 
-def test_short_name_inside_a_uuid_request_id_is_not_an_echo():
-    """Second member of the family: profile name ``a-b`` vs request ids such as ``...a-b...``."""
-    rid = "1234567a-b123-4abc-8def-0123456789ab"
-    text = json.dumps({"request_id": rid, "error": {"code": "validation_error"}})
-    assert "a-b" in text and "a-b" not in strip_generated_ids(text)
-    assert "a-b" in strip_generated_ids(text + ' "profile": "a-b"')
+def test_concatenated_documents_like_run_plus_summary_are_handled():
+    dump = _run({"outcome": "ok"}) + json.dumps({"run_id": str(UNLUCKY), "duration_ms": 0.12999})
+    assert MARKER in dump and not _leaks(dump)
 
 
-def test_marker_inside_timestamps_and_durations_is_not_a_leak_but_real_leaks_remain():
-    noisy = ('{"started_at":"2026-12-02T10:11:12.129990+00:00","finished_at":"2026-12-02T10:11:12.129991Z",'
-             '"duration_ms":0.12999}')
-    assert MARKER in noisy and not _leaks(noisy)
-    assert _leaks('"total_ms": 12999.5')           # only the trace's own duration_ms is exempt
-    assert _leaks(noisy + ' "amount_cents": 12999')
-    assert _leaks(noisy + ' "note": "paid 12999"')
-
-
-# ---- reliability review: the exemption must not mask real leaks -------------------------------------
-import random
-
-from hermes_core.trace import AgentRun, AgentStep, AgentStepType
-
-
-def _v4(rng):
-    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
-
-
-def test_statistics_raw_check_flakes_on_random_ids_stripped_check_never_does_and_never_misses():
+def test_statistics_raw_check_flakes_on_random_ids_scrubbed_check_never_does_and_never_misses():
     rng = random.Random(20261202)
-    raw_false_positives = stripped_false_positives = missed = 0
+    raw = scrubbed = missed = 0
     for _ in range(100_000):
-        clean = json.dumps({"run_id": _v4(rng), "step_id": _v4(rng)})
-        leaky = clean + '{"amount_cents": 12999}'
-        raw_false_positives += MARKER in clean
-        stripped_false_positives += _leaks(clean)
+        clean = json.dumps({"run_id": str(uuid.UUID(int=rng.getrandbits(128), version=4)),
+                            "steps": [{"step_id": str(uuid.UUID(int=rng.getrandbits(128), version=4)), "output": {}}]})
+        leaky = json.dumps({**json.loads(clean), "steps": [{"step_id": str(UNLUCKY), "output": {"amount_cents": 12999}}]})
+        raw += MARKER in clean
+        scrubbed += _leaks(clean)
         missed += not _leaks(leaky)
-    assert raw_false_positives > 0           # the original check really was unreliable (fixed seed)
-    assert stripped_false_positives == 0 and missed == 0
+    assert raw > 0                                                   # the raw check really was unreliable (fixed seed)
+    assert scrubbed == 0 and missed == 0
 
 
-def test_user_data_and_tool_results_are_never_exempt():
-    cases = [
-        '{"output": {"amount_cents": 12999}, "started_at": "2026-12-02T10:11:12.129990Z"}',   # tool result
-        '{"input": {"message": "my order total is 12999"}}',                                  # user text
-        '{"created_at": "2026-12-02T10:11:12+02:00", "ref": "12999"}',                         # other zone / no fraction
-        '{"note_ms": 12999, "duration_ms": 1}',                                               # not the trace latency key
-        "ref 12999ABCD-1299-4999-8129-912999129991",                                          # upper-case / not a v4 token
-        "id 12999abc-1299-1999-8129-912999129991",                                            # not version 4
-        "email 12999@example.com",
-    ]
-    for c in cases:
-        assert _leaks(c), c
-    assert strip_generated_ids("2026-07-20") == "2026-07-20"                                  # business dates untouched
-    assert strip_generated_ids("customer john@example.com DHL-0001") == "customer john@example.com DHL-0001"
+# ---- D42: sensitive values that LOOK technical are never exempt ----------------------------------------
+LOOKALIKES = {
+    "uuid in a tool result": lambda: _run({"order": {"customer_ref": str(UNLUCKY)}}),
+    "uuid in a capability output under a technical-looking key": lambda: _run({"run_id": str(UNLUCKY)}),
+    "uuid in a step error": lambda: _run(error=f"failed for {UNLUCKY}"),
+    "timestamp in a tool result": lambda: _run({"delivered_at": UNLUCKY_TS}),
+    "duration-looking number in a tool result": lambda: _run({"duration_ms": 12999}),
+    "technical key nested one level too deep": lambda: json.dumps({"payload": {"run_id": str(UNLUCKY)}}),
+    "technical key in an array of the root": lambda: json.dumps({"items": [{"step_id": str(UNLUCKY)}]}),
+    "request_id outside the error body": lambda: json.dumps({"data": {"request_id": str(UNLUCKY)}}),
+    "uuid in user text": lambda: json.dumps({"input": {"message": f"my reference is {UNLUCKY}"}}),
+    "uuid in a log line / plain text": lambda: f"request_id={UNLUCKY} user=jane",
+    "uuid in malformed json": lambda: '{"run_id": "' + str(UNLUCKY) + '", broken',
+}
 
 
-def test_real_trace_dump_with_a_leaked_tool_result_is_detected_and_a_clean_one_is_not():
-    def dump(output):
-        step = AgentStep(step_number=1, step_type=AgentStepType.TOOL_EXECUTION, output=output,
-                         duration_ms=0.12999)
-        run = AgentRun(subject_id="s", steps=[step])
-        run.run_id = str(UNLUCKY)
-        return run.model_dump_json()
+@pytest.mark.parametrize("name", sorted(LOOKALIKES))
+def test_lookalike_values_outside_platform_positions_are_still_detected(name):
+    assert _leaks(LOOKALIKES[name]()), name
 
-    clean = dump({"outcome": "ok"})
-    assert MARKER in clean and not _leaks(clean)                       # chance hits in ids/duration: exempt
-    assert _leaks(dump({"order": {"amount_cents": 12999}}))            # real leak inside a trace step: found
-    assert _leaks(dump({"note": "12999"}))
+
+def test_shape_must_match_even_at_a_platform_position():
+    for run_id in ("12999-not-a-uuid", str(UNLUCKY).upper(), "12999abc-1299-1999-8129-912999129991", 12999):
+        assert _leaks(json.dumps({"run_id": run_id})), run_id
+    assert _leaks(json.dumps({"started_at": "2026-12-02T10:11:12.129990+02:00"}))        # not now(UTC)
+    assert _leaks(json.dumps({"started_at": "2026-12-02T10:11:12"}) + " 12999")
+
+
+def test_real_leaks_next_to_generated_fields_are_found():
+    assert _leaks(_run({"order": {"amount_cents": 12999}}))
+    assert _leaks(_run({"note": "12999"}))
+    assert _leaks(_run(error="paid 12999"))
+    assert _leaks(json.dumps({"error": {"request_id": str(UNLUCKY), "detail": "total 12999"}}))
+
+
+def test_non_ascii_and_pii_markers_survive_the_scrub_unchanged():
+    dump = _run({"customer": "José Müller <jose@example.com>"})
+    scrubbed = strip_generated_ids(dump)
+    assert "José Müller" in scrubbed and "jose@example.com" in scrubbed
+
+
+def test_text_without_documents_is_returned_verbatim():
+    for text in ("2026-07-20", "customer john@example.com DHL-0001", "plain 12999", "[truncated] 12999"):
+        assert strip_generated_ids(text) == text
+
+
+def test_the_scrubber_is_not_a_no_op():
+    dump = _run({"outcome": "ok"})
+    assert str(UNLUCKY) in dump and str(UNLUCKY) not in strip_generated_ids(dump)
