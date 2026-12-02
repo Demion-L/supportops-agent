@@ -8,7 +8,7 @@ import pytest
 
 import pathlib
 
-from tests.tenancy.hx1_criteria import CRITERIA, IMPLEMENTED, STAND_READY
+from tests.tenancy.hx1_criteria import CRITERIA, FAKE_STAND, IMPLEMENTED, PARTIAL
 
 
 def _case(tid):
@@ -31,7 +31,7 @@ def test_catalogue_is_complete_and_owned():
 
 def test_implemented_criteria_point_at_existing_checks():
     root = pathlib.Path(__file__).resolve().parents[2]
-    refs = [v[:2] for v in IMPLEMENTED.values()] + list(STAND_READY.values())
+    refs = [v[:2] for v in IMPLEMENTED.values()] + list(FAKE_STAND.values()) + [v[:2] for v in PARTIAL.values()]
     for path, name in refs:
         assert f"def {name}(" in (root / path).read_text(), (path, name)
-    assert set(IMPLEMENTED) <= set(CRITERIA) and set(STAND_READY) <= set(CRITERIA)
+    assert set(IMPLEMENTED) <= set(CRITERIA) and set(PARTIAL) <= set(CRITERIA)

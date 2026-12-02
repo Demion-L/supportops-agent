@@ -140,8 +140,8 @@ def test_a_b_c_vertical_scenario_runs_end_to_end_on_the_real_stack(stack):
            {"a": (ha, ta), "b": (hb, tb), "c_support": (hc, tc), "c_maint": (hm, tm)}.items()}
     assert all(g["status"] == "completed" for g in got.values()), got
     # SAME identifiers, DIFFERENT data per tenant: tenant A sees the default enterprise, C its own
-    assert "12999" in got["a"]["answer"] and "12999" not in got["c_support"]["answer"]
-    assert "2500" in got["c_support"]["answer"] and "2500" not in got["a"]["answer"]
+    assert "'amount_cents': 12999" in got["a"]["answer"] and "'amount_cents': 12999" not in got["c_support"]["answer"]
+    assert "'amount_cents': 2500" in got["c_support"]["answer"] and "'amount_cents': 2500" not in got["a"]["answer"]
     assert "Maple Court" in got["b"]["answer"] and "Harbor Point" in got["c_maint"]["answer"]
     assert "Harbor Point" not in got["b"]["answer"] and "Maple Court" not in got["c_maint"]["answer"]
     # effects landed only in the owning tenant's store
