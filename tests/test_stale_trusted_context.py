@@ -54,11 +54,6 @@ class _FailingClassifier:
         raise ClassificationError("api_error", "boom")
 
 
-@pytest.fixture(autouse=True)
-def clean_cases(monkeypatch):
-    monkeypatch.setattr(mock_data, "CASES", {})
-
-
 def _ticket(tid, cust):
     return SupportTicket(ticket_id=tid, customer_id=cust, message="help")
 

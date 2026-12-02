@@ -132,13 +132,6 @@ def cases():
     return {k: v.model_dump(mode="json") for k, v in STORE.cases_snapshot().items()}
 
 
-@pytest.fixture(autouse=True)
-def clean_cases():
-    mock_data.CASES.clear()
-    yield
-    mock_data.CASES.clear()
-
-
 def refund_classification(order_id="order_001"):
     return ClassificationResult(
         TicketClassification(

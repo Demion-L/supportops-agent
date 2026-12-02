@@ -204,8 +204,7 @@ def test_run_leaves_global_state_untouched(loaded):
     run_dataset(loaded[0])
     assert SupportStore().snapshot() == pristine  # a store created afterwards is untouched seed data
     assert dict(vars(SupportAgent)) == agent_before
-    with pytest.raises(RuntimeError):  # the retired global tripwire must never be consulted
-        len(mock_data.CASES)
+    assert not hasattr(mock_data, "CASES")  # D30: the retired global does not exist at all
 
 
 def test_isolation_is_restored_when_scenario_body_raises(loaded):

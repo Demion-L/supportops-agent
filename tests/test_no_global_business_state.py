@@ -130,3 +130,12 @@ def test_guard_allows_immutable_module_values(code):
 
 def test_negative_control_global_write_is_detected():
     assert scan_global_writes("def f():\n    global X\n    X = 1\n")
+
+
+def test_retired_cases_is_gone_in_every_form():
+    """D30: no shim, no tripwire: the attribute does not exist at all."""
+    from supportops_agent.business import mock_data
+
+    with pytest.raises(AttributeError):
+        mock_data.CASES  # noqa: B018
+    assert not hasattr(mock_data, "__getattr__")

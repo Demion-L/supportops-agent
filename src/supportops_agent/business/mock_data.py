@@ -4,10 +4,7 @@ E2P03-05 (D4): there is NO module-level mutable business state here. Every ``see
 returns FRESH containers on each call; a ``SupportStore`` (``business/store.py``) owns the live,
 tenant-scoped, thread-safe copy. ``BUSINESS_DATE`` is an immutable ``date``.
 
-``CASES`` is intentionally not defined: the frozen ``tests/conftest.py`` still touches it, so a
-module ``__getattr__`` hands out a stateless tripwire whose only working method is ``clear()``
-(any other use raises, so nothing can silently assert against it).
-That shim is a request to the integration owner to drop the conftest fixture (see handoff).
+The retired global ``CASES`` no longer exists in any form (D30): a ``SupportStore`` owns its cases.
 """
 
 from datetime import date
@@ -145,22 +142,3 @@ def seed_tracking() -> dict[str, dict[str, str]]:
             "last_update": "2026-09-24",
         },
     }
-
-
-class _RetiredCases:
-    """Tripwire for the retired global ``CASES``: only ``clear()`` (the frozen conftest fixture)
-    is a no-op; any other use raises, so no test can silently assert against a dead structure."""
-
-    def clear(self) -> None:
-        return None
-
-    def _retired(self, *args, **kwargs):
-        raise RuntimeError("mock_data.CASES is retired: use the tenant's SupportStore")
-
-    __getattr__ = __iter__ = __len__ = __getitem__ = __setitem__ = __contains__ = __eq__ = _retired
-
-
-def __getattr__(name: str):
-    if name == "CASES":  # compat shim for the frozen conftest; NOT state (stateless tripwire)
-        return _RetiredCases()
-    raise AttributeError(name)

@@ -394,12 +394,10 @@ def test_invalid_tool_arguments_still_rejected_regardless_of_classification(name
 
 def test_authorization_does_not_depend_on_classification():
     """Полномочия задаёт только явный доверенный context, не классификация."""
-    from supportops_agent.business import mock_data
     from hermes_capabilities.supportops.authorization import support_agent_context
 
     args = '{"reason": "r", "priority": "high"}'
     for name in CLASSIFIERS:
-        mock_data.CASES.clear()
         agent, _ = make_agent(
             FnCall("create_support_case", args), CLASSIFIERS[name](),
             context=support_agent_context(),

@@ -9,7 +9,6 @@ import json
 
 import pytest
 
-from supportops_agent.business import mock_data
 from hermes_capabilities.supportops import agent as agent_module
 from hermes_capabilities.supportops.agent import CLASSIFICATION_FAILURE_RESPONSE, SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
@@ -114,9 +113,7 @@ def tool_calls(monkeypatch):
         raise AssertionError("tool executed during classification failure")
 
     monkeypatch.setattr(agent_module, "execute_tool_call", spy)
-    mock_data.CASES.clear()
     yield calls
-    mock_data.CASES.clear()
 
 
 def failing_agent(kind, evaluator=None):
