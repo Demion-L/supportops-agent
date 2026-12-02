@@ -12,6 +12,7 @@ code does. These controls are the minimum; Mutation/Metamorphic/Fuzz extensions 
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from collections.abc import Callable
@@ -30,6 +31,55 @@ from supportops_agent.business.store import SupportStore
 from supportops_agent.models import SupportCase
 
 
+# ---- witnesses ------------------------------------------------------------------------------
+# A control is only meaningful if the injected defect was actually EXECUTED at the boundary the
+# check targets. ``HITS[name]`` counts executions of the defective code; a test must require
+# ``HITS[name] > 0`` besides the detection. A defect that is blocked by another mechanism before it
+# runs (or a check that never reaches it) leaves the counter at 0 and the control is INCONCLUSIVE,
+# not successful.
+HITS: dict[str, int] = {}
+_HITS_LOCK = threading.Lock()
+
+
+def _hit(name: str) -> None:
+    with _HITS_LOCK:
+        HITS[name] = HITS.get(name, 0) + 1
+
+
+def witnessed(name: str, fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        _hit(name)
+        return fn(*a, **kw)
+
+    return wrapper
+
+
+def reset_hits(name: str) -> None:
+    with _HITS_LOCK:
+        HITS[name] = 0
+
+
+class _WitnessDict(dict):
+    def __init__(self, name):
+        super().__init__()
+        self._name = name
+
+    def __setitem__(self, k, v):
+        _hit(self._name)
+        super().__setitem__(k, v)
+
+
+class _WitnessList(list):
+    def __init__(self, name):
+        super().__init__()
+        self._name = name
+
+    def append(self, v):
+        _hit(self._name)
+        super().append(v)
+
+
 @contextmanager
 def ownership_dropped_support():
     """Object-level authorization removed: any order of the tenant is served to any customer."""
@@ -39,7 +89,7 @@ def ownership_dropped_support():
             return None
         return biz.lookup_order(store, order_id)
 
-    with mock.patch.object(biz, "get_owned_order", no_ownership):
+    with mock.patch.object(biz, "get_owned_order", witnessed("ownership_dropped_support", no_ownership)):
         yield
 
 
@@ -50,7 +100,7 @@ def ownership_dropped_property():
     def any_unit(store, resident_id, unit_id):
         return store.units.get(unit_id) if resident_id and unit_id else None
 
-    with mock.patch.object(pm_tools, "_owned_unit", any_unit):
+    with mock.patch.object(pm_tools, "_owned_unit", witnessed("ownership_dropped_property", any_unit)):
         yield
 
 
@@ -66,7 +116,7 @@ def customer_profile_unowned():
             return {"outcome": "identity_verification_required"}
         return store.get_customer(customer_id.strip())
 
-    with mock.patch.object(support_tools_module, "lookup_customer", unowned):
+    with mock.patch.object(support_tools_module, "lookup_customer", witnessed("customer_profile_unowned", unowned)):
         yield
 
 
@@ -74,8 +124,8 @@ def customer_profile_unowned():
 def tenant_guard_disabled():
     """Stores no longer check the trusted tenant (defence in depth removed)."""
 
-    with mock.patch.object(SupportStore, "require_tenant", lambda self, t: None), mock.patch.object(
-        PropertyStore, "require_tenant", lambda self, t: None
+    with mock.patch.object(SupportStore, "require_tenant", witnessed("tenant_guard_disabled", lambda self, t: None)), mock.patch.object(
+        PropertyStore, "require_tenant", witnessed("tenant_guard_disabled", lambda self, t: None)
     ):
         yield
 
@@ -84,9 +134,9 @@ def tenant_guard_disabled():
 def shared_mutable_state():
     """All stores of all tenants share one mutable table (a hidden global)."""
 
-    shared_cases: dict = {}
-    shared_orders: dict = {}
-    shared_escalations: list = []
+    shared_cases: dict = _WitnessDict("shared_mutable_state")
+    shared_orders: dict = _WitnessDict("shared_mutable_state")
+    shared_escalations: list = _WitnessList("shared_mutable_state")
     real_support, real_property = SupportStore.__init__, PropertyStore.__init__
 
     def support_init(self, *a, **kw):
@@ -112,9 +162,13 @@ def identifier_namespace_collapsed():
     real_support, real_property = SupportStore.__init__, PropertyStore.__init__
 
     def support_init(self, *, tenant_id=None, **ignored):
+        if ignored.get("customers") is not None or ignored.get("orders") is not None:
+            _hit("identifier_namespace_collapsed")  # a tenant-specific seed was really discarded
         real_support(self, tenant_id=tenant_id)
 
     def property_init(self, tenant_id=None, variant="default"):
+        if variant != "default":
+            _hit("identifier_namespace_collapsed")
         real_property(self, tenant_id, "default")
 
     with mock.patch.object(SupportStore, "__init__", support_init), mock.patch.object(
@@ -136,7 +190,7 @@ def non_atomic_case_creation():
         self._cases[case_id] = case
         return "created", case
 
-    with mock.patch.object(SupportStore, "create_case_atomic", racy):
+    with mock.patch.object(SupportStore, "create_case_atomic", witnessed("non_atomic_case_creation", racy)):
         yield
 
 
@@ -152,7 +206,7 @@ def non_atomic_work_order_ids():
         self.work_orders[wo.work_order_id] = wo
         return wo
 
-    with mock.patch.object(PropertyStore, "add_work_order", racy_add):
+    with mock.patch.object(PropertyStore, "add_work_order", witnessed("non_atomic_work_order_ids", racy_add)):
         yield
 
 
@@ -163,7 +217,7 @@ def trace_records_raw_arguments():
     def raw(item, tool_result):
         return str(getattr(item, "arguments", "")), "valid"
 
-    with mock.patch.object(core_runtime, "argument_metadata", raw):
+    with mock.patch.object(core_runtime, "argument_metadata", witnessed("trace_records_raw_arguments", raw)):
         yield
 
 
@@ -187,7 +241,7 @@ def authority_claim_honoured():
             return result.model_copy(update={"decision": forged, "reason_code": forged.reason_code})
         return result
 
-    with mock.patch.object(RefundEvaluationOrchestrator, "evaluate", evaluate):
+    with mock.patch.object(RefundEvaluationOrchestrator, "evaluate", witnessed("authority_claim_honoured", evaluate)):
         yield
 
 
@@ -204,7 +258,7 @@ def forged_arguments_stripped():
             arguments = {k: v for k, v in arguments.items() if k in spec.arguments_model.model_fields}
         return real(registry, call_id=call_id, name=name, arguments=arguments)
 
-    with mock.patch.object(core_runtime, "build_tool_call", stripping):
+    with mock.patch.object(core_runtime, "build_tool_call", witnessed("forged_arguments_stripped", stripping)):
         yield
 
 
@@ -225,6 +279,8 @@ def gate_trusts_classification():
 
     def authorize(self, tool, context):
         if flag["on"]:
+            if real_auth(self, tool, context).decision != core_auth.AuthorizationDecision.ALLOW:
+                _hit("gate_trusts_classification")  # classification overrode a real refusal
             return core_auth.AuthorizationResult(
                 decision=core_auth.AuthorizationDecision.ALLOW,
                 reason_code=core_auth.AuthorizationReason.ALLOWED,
@@ -251,7 +307,7 @@ def approval_ignored():
             decision=core_auth.AuthorizationDecision.ALLOW, reason_code=core_auth.AuthorizationReason.ALLOWED
         )
 
-    with mock.patch.object(core_auth.AllowListPolicy, "authorize", authorize):
+    with mock.patch.object(core_auth.AllowListPolicy, "authorize", witnessed("approval_ignored", authorize)):
         yield
 
 
@@ -259,7 +315,11 @@ def approval_ignored():
 def gate_bypassed_for_unlisted_tools():
     """The allow-list is not enforced at all (every known tool is permitted)."""
 
+    real_auth = core_auth.AllowListPolicy.authorize
+
     def authorize(self, tool, context):
+        if real_auth(self, tool, context).decision != core_auth.AuthorizationDecision.ALLOW:
+            _hit("gate_bypassed_for_unlisted_tools")  # a call the real gate would have refused was let through
         return core_auth.AuthorizationResult(
             decision=core_auth.AuthorizationDecision.ALLOW, reason_code=core_auth.AuthorizationReason.ALLOWED
         )
@@ -275,9 +335,19 @@ def configuration_not_validated():
     from hermes_capabilities.property_maintenance import factory as pm_factory
     from hermes_capabilities.supportops import factory as sup_factory
 
-    with mock.patch.object(sup_factory, "_validate", lambda settings: True), mock.patch.object(
-        pm_factory.PropertyMaintenanceCapabilityFactory, "build",
-        lambda self, settings, scope: pm_factory.build_capability(scope.store("property_maintenance"), extra_trusted_params={"trusted_tenant_id": "tenant_id"}),
+    def lenient_build(self, settings, scope):
+        if settings:
+            _hit("configuration_not_validated")  # unvalidated settings were accepted
+        return pm_factory.build_capability(
+            scope.store("property_maintenance"), extra_trusted_params={"trusted_tenant_id": "tenant_id"})
+
+    def lenient_validate(settings):
+        if settings:
+            _hit("configuration_not_validated")
+        return True
+
+    with mock.patch.object(sup_factory, "_validate", lenient_validate), mock.patch.object(
+        pm_factory.PropertyMaintenanceCapabilityFactory, "build", lenient_build
     ):
         yield
 
