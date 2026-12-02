@@ -26,3 +26,18 @@ def test_execution_and_repositories_import_no_domain_capability_or_model_client(
 def test_executor_uses_only_ports_not_postgres_or_http():
     mods = set(imports(SRC / "execution" / "executor.py"))
     assert not (mods & {"psycopg", "psycopg_pool", "fastapi", "starlette"}), mods
+
+
+def test_the_service_layer_imports_no_capability_or_domain_at_all():
+    offenders = [f.relative_to(SRC).as_posix() for f in sorted(SRC.rglob("*.py"))
+                 if set(imports(f)) & {"hermes_capabilities", "supportops_agent", "evaluation"}]
+    assert offenders == []
+
+
+def test_only_the_demo_assembly_knows_the_capability_catalogue():
+    """``hermes_demo/assembly.py`` is the single bridge to capabilities and domains on the execution
+    path; the worker CLI, the model stand-in and the demo commands stay domain-free."""
+    demo = SRC.parent / "hermes_demo"
+    offenders = [f.name for f in sorted(demo.glob("*.py")) if f.name != "assembly.py"
+                 and set(imports(f)) & {"hermes_capabilities", "supportops_agent", "evaluation"}]
+    assert offenders == [] and set(imports(demo / "assembly.py")) & {"hermes_capabilities", "supportops_agent"}
