@@ -28,7 +28,7 @@ IMPLEMENTED = {
     "T2": ("tests/tenancy/test_real_stack_hx1.py", "test_T2_profiles_of_C_are_mutually_independent_on_real_tools", "real factories + real tools, Gate"),
     "T3": ("tests/tenancy/test_real_stack_hx1.py", "test_T3_real_stack_50_plus_concurrent_runs_20_repeats", "52 threads x 20 repeats, real stack; PG-claim variant: tests/integration/test_t3_pg_real_stack.py"),
     "T6": ("tests/tenancy/test_real_stack_hx1.py", "test_T6_no_mutable_object_shared_between_real_compositions", "object graph + effects, real factories"),
-    "T11": ("tests/tenancy/test_core_neutrality_t11.py", "test_core_files_are_byte_identical_to_the_frozen_v1_1_manifest", "static + byte manifest of hermes_core"),
+    "T11": ("tests/tenancy/test_core_neutrality_t11.py", "test_core_files_are_byte_identical_to_the_frozen_v1_1_manifest_except_the_approved_d39_delta", "static + byte manifest of hermes_core"),
 }
 # Earlier fake-factory evidence (composition level), kept as regression of the stand itself.
 FAKE_STAND = {

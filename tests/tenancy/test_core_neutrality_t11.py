@@ -28,6 +28,11 @@ FROZEN_V1_1 = {
     "hermes_core/trace.py": "3c34cbf6d0a8026653cdd3a7ca1cb8b660d8375f3f39da1dfdd56cd6bacd3cc8",
     "hermes_core/tracing.py": "d531672073942db6bba0097a1301598c0766edf04f4cd5612d8e2b8c67eb0993",
 }
+# D39 (F-1): the ONLY approved change after v1.1 - dictionary keys of capability trace data are confined
+# (``hermes_core/tracing.py``: ``_safe_key``). The v1.1 hash stays in FROZEN_V1_1; this pin is the approved delta.
+APPROVED_AFTER_V1_1 = {
+    "hermes_core/tracing.py": "476cc1e51e94eabeee5275d0989d415dd181299cc041263b20051b5aae88b772",
+}
 CHANGED_SINCE_V1 = ('hermes_core/registry.py', 'hermes_core/runtime.py')  # the only files the approved P3 / profile-integrity work may touch
 
 FORBIDDEN_IMPORT_ROOTS = {"hermes_tenancy", "hermes_service", "hermes_capabilities", "supportops_agent", "evaluation", "openai"}
@@ -63,10 +68,12 @@ def test_the_tenant_aware_runtime_lives_outside_the_core_and_only_subclasses_the
     assert "class TenantBoundRuntime(AgentRuntime)" in text
 
 
-def test_core_files_are_byte_identical_to_the_frozen_v1_1_manifest():
+def test_core_files_are_byte_identical_to_the_frozen_v1_1_manifest_except_the_approved_d39_delta():
     actual = {p.relative_to(SRC).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in _files()}
     assert set(actual) == set(FROZEN_V1_1), set(actual) ^ set(FROZEN_V1_1)
-    assert {k: v for k, v in actual.items() if v != FROZEN_V1_1[k]} == {}
+    drifted = {k for k, v in actual.items() if v != FROZEN_V1_1[k]}
+    assert drifted == set(APPROVED_AFTER_V1_1), drifted            # only the approved D39 delta differs
+    assert all(actual[k] == h for k, h in APPROVED_AFTER_V1_1.items())
 
 
 def test_manifest_covers_every_core_file_and_changes_since_v1_are_the_approved_two():

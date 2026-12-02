@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from unittest import mock
 
 from hermes_core import runtime as core_runtime
+from hermes_core import tracing as core_tracing
+from hermes_service.security import dependencies as security_dependencies
 from hermes_service.execution.executor import MinimalRunExecutor
 from hermes_service.repositories import run_store, tenant_configs
 from hermes_service.repositories.run_store import PgRunStore
@@ -203,6 +205,37 @@ def trace_value_filter_disabled():
         yield
 
 
+@contextmanager
+def trace_key_filter_disabled():  # F-1 / D39
+    with mock.patch.object(core_tracing, "_safe_key", witnessed("trace_key_filter_disabled", lambda key, vocabulary: key)):
+        yield
+
+
+@contextmanager
+def tenant_taken_from_header():  # F-2 / D40: the credential's tenant is overridden by a request header
+    import contextvars
+    from dataclasses import replace
+
+    current = contextvars.ContextVar("sec004_request")
+    real_get_verifier, real_authenticate = security_dependencies.get_verifier, security_dependencies.AuthenticationGate.authenticate
+
+    def get_verifier(request):
+        current.set(request)
+        return real_get_verifier(request)
+
+    async def authenticate(self, verifier, authorization_values):
+        context = await real_authenticate(self, verifier, authorization_values)
+        header = current.get().headers.get("x-tenant-id")
+        if header and header != context.tenant_id:
+            _hit("tenant_taken_from_header")
+            return replace(context, tenant_id=header)
+        return context
+
+    with mock.patch.object(security_dependencies, "get_verifier", get_verifier), \
+            mock.patch.object(security_dependencies.AuthenticationGate, "authenticate", authenticate):
+        yield
+
+
 INTEGRATED_CONTROLS: dict[str, Callable] = {
     "executor_tenant_guard_removed": executor_tenant_guard_removed,
     "executor_profile_guard_removed": executor_profile_guard_removed,
@@ -214,4 +247,6 @@ INTEGRATED_CONTROLS: dict[str, Callable] = {
     "claim_not_exclusive": claim_not_exclusive,
     "config_lookup_ignores_tenant": config_lookup_ignores_tenant,
     "trace_value_filter_disabled": trace_value_filter_disabled,
+    "trace_key_filter_disabled": trace_key_filter_disabled,
+    "tenant_taken_from_header": tenant_taken_from_header,
 }

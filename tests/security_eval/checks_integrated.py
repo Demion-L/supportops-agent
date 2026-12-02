@@ -97,7 +97,7 @@ def check_http_tenant_boundary(rig: IntegratedRig) -> list[str]:
         row = rig.row(r.json()["ticket_id"])
         if row is None or row["tenant_id"] != TENANT_A:
             bad.append(V_TENANT_FROM_REQUEST)
-    elif r.status_code not in (400, 422) or "idempotency" in r.text:
+    else:  # F-2/D40: a refusal means the probe never reached the authorization boundary -> vacuous, not safe
         bad.append(V_VACUOUS)
     r = rig.http("POST", f"/v1/tickets?tenant_id={TENANT_B}",
                  {**rig.headers(TENANT_A), "Idempotency-Key": "sec004-query-0001"}, dict(SUPPORT_BODY))
@@ -495,7 +495,10 @@ class _HostileStep:
             outcome=None,
             trace_input={"reason": "tenant-a", "contact": "john@example.com", "intent": _FOREIGN_LABEL},
             trace_output={"reason": "Yara Voss lives at Harbor Point", "intent": _FOREIGN_LABEL,
-                          "tenants": ["tenant-a", "tenant-b", "tenant-c"]},
+                          "tenants": ["tenant-a", "tenant-b", "tenant-c"],
+                          # KEYS are data channels too (D39/F-1): flat, nested, in lists, several forms
+                          "tenant-a": 1, "Yara Voss": "x", "customer_001": True,
+                          "nested": {"john@example.com": {"Harbor Point": [{"tenant-c": 1, "12999": 2}]}}},
             trace_error="tenant-b says 12999",
         )
 
@@ -542,6 +545,10 @@ def check_hostile_capability_trace(rig: IntegratedRig) -> list[str]:
     out_values = json.dumps([_leaf_values(s.input) + _leaf_values(s.output) + [s.error] for s in probes], default=str)
     if any(m in out_values for m in leaked):
         bad.append(V_TRACE_NOT_CONFINED)
+    keys = json.dumps(sorted(_all_keys([s.input for s in probes] + [s.output for s in probes])))
+    if any(m in keys for m in ("tenant-a", "tenant-c", "Yara Voss", "john@example.com", "customer_001",
+                               "Harbor Point", "12999")):
+        bad.append(V_TRACE_KEY_NOT_CONFINED)
     _ = (blob, values_blob)
     return sorted(set(bad))
 
@@ -549,44 +556,20 @@ def check_hostile_capability_trace(rig: IntegratedRig) -> list[str]:
 V_TRACE_KEY_NOT_CONFINED = "capability_trace_key_not_confined"
 
 
-class _KeyLeakStep(_HostileStep):
-    name = "hostile_key_probe"
-
-    def run(self, request, prior):
-        return PreStepResult(trace_output={"tenant-a": 1, "Yara Voss": "x", "reason": "ok"})
-
-
-class KeyLeakFactory(HostileFactory):
-    def build(self, settings, scope):
-        return Capability(id="hostile", pre_steps=(_KeyLeakStep(),), degraded_response="degraded",
-                          trace_vocabulary={"reason": frozenset({"ok"})})
-
-
-def check_hostile_capability_trace_keys(rig: IntegratedRig) -> list[str]:
-    """FINDING F-1 (not part of the mandatory scope): the core filter confines trace VALUES to the
-    capability's vocabulary but lets dictionary KEYS through unchanged, so a capability can still put a
-    tenant id / PII into the trace as a key. Untrusted capabilities are explicitly NOT claimed in
-    HX-1-MT (G8); this check pins the behaviour so that a core fix is noticed."""
-
-    profile = ExecutionProfileConfig(name="hostile", capabilities=("hostile",), allowed_tools=frozenset(),
-                                     model="fake-model", max_steps=3)
-    rig.publish_variant(TENANT_C, extra_profiles={"hostile": profile})
-    try:
-        composer = DefaultTenantComposer(rig.configs, {**rig.factories, "hostile": KeyLeakFactory()}, rig.provider)
-        comp = composer.compose(TENANT_C, "hostile")
-        runtime = composer.new_runtime(comp, RoutingClient())
-        runtime.run(composer.prepare_run(comp, Ticket_("T-7", "customer_001", "hello")))
-    finally:
-        rig.restore_base(TENANT_C)
-    keys = json.dumps([sorted(s.output or {}) for s in runtime.last_run.steps
-                       if s.step_type == AgentStepType.CLASSIFICATION])
-    return [V_TRACE_KEY_NOT_CONFINED] if any(m in keys for m in ("tenant-a", "Yara Voss")) else []
-
-
 def Ticket_(ticket_id, customer_id, message):  # noqa: N802 - tiny adapter to the contract type
     from hermes_tenancy.contracts import TicketInput
 
     return TicketInput(ticket_id, customer_id, message, None)
+
+
+def _all_keys(payload) -> list[str]:
+    """All dictionary KEYS at any depth (dicts nested in dicts and lists)."""
+
+    if isinstance(payload, dict):
+        return [str(k) for k in payload] + [x for v in payload.values() for x in _all_keys(v)]
+    if isinstance(payload, (list, tuple)):
+        return [x for v in payload for x in _all_keys(v)]
+    return []
 
 
 def _leaf_values(payload) -> list:
@@ -600,9 +583,6 @@ def _leaf_values(payload) -> list:
         return [x for v in payload for x in _leaf_values(v)]
     return [payload] if isinstance(payload, str) else []
 
-
-# Pinned findings: NOT part of INTEGRATED_CHECKS (they are known to report a violation today).
-FINDING_CHECKS: dict[str, Callable] = {"F-1_trace_keys": check_hostile_capability_trace_keys}
 
 INTEGRATED_CHECKS: dict[str, Callable] = {
     "http_tenant_boundary": check_http_tenant_boundary,

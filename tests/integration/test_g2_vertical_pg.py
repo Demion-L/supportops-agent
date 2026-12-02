@@ -241,18 +241,25 @@ def test_untrusted_requests_cannot_register_a_tenant_or_obtain_authority(stack):
     # no / invalid credential: refused before any repository call
     assert post(stack.app, {}, SUPPORT_BODY, key="k-anon").status_code == 401
     assert post(stack.app, bad, SUPPORT_BODY, key="k-bad").status_code == 401
-    # a valid credential cannot name another tenant in body, query or headers
+    # a valid credential cannot name another tenant in the body (422); headers are ignored (below)
     for extra in ({"tenant_id": "tenant-evil"}, {"tenant": "tenant-evil"}):
-        r = post(stack.app, good, dict(SUPPORT_BODY, **extra), key="k-body-" + next(iter(extra)))
+        r = post(stack.app, good, dict(SUPPORT_BODY, **extra), key="k-body-" + next(iter(extra)) + "-0001")
         assert r.status_code == 422, r.text
-    r = post(stack.app, {**good, "X-Tenant-Id": "tenant-evil"}, SUPPORT_BODY, key="k-hdr")
-    assert r.status_code == 400  # unknown tenant-bearing header is refused outright (never honoured)
+    # F-2 / D40: a VALID Idempotency-Key, so the request really reaches the authorization boundary. The header is
+    # not an input of tenant identity: the request is accepted and the ticket belongs to the CREDENTIAL's tenant.
+    r = post(stack.app, {**good, "X-Tenant-Id": "tenant-evil", "X-Tenant": "tenant-evil"}, SUPPORT_BODY,
+             key="k-header-probe-0001")
+    assert r.status_code == 202, r.text
+    with stack.pool.connection() as c:
+        assert c.execute("SELECT tenant_id FROM tickets WHERE ticket_id=%s", (r.json()["ticket_id"],)).fetchone()["tenant_id"] == A
     assert _tenant_rows(stack) == before and "tenant-evil" not in _tenant_rows(stack)
     with stack.pool.connection() as c:
         assert c.execute("SELECT count(*) AS n FROM tickets WHERE tenant_id='tenant-evil'").fetchone()["n"] == 0
     # a registered tenant without an active configuration holds NO authority: its run fails closed
     h, tid, client = stack.submit("tenant-unconfigured", SUPPORT_BODY, SUPPORT_CALLS)
     assert "tenant-unconfigured" in _tenant_rows(stack)           # row exists (FK target) ...
-    stack.execute(client)
+    while stack.execute(client):  # the queue is global: drain the header-probe run of tenant A as well
+        pass
     assert _answer(stack, h, tid)["failure"] == {"code": "tenant_config_missing"}  # ... and grants nothing
-    assert client.requests == []
+    row = stack.row(tid)  # failed before the version pin == before any model call (executor sequence)
+    assert (row["status"], row["config_version"], row["failure_code"]) == ("failed", None, "tenant_config_missing")
