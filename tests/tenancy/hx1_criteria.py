@@ -20,14 +20,19 @@ CRITERIA = {
 }
 
 # Criteria whose executable check exists. ``level`` states what the evidence covers. These are
-# PRELIMINARY results of independent validation (E2P03-08, independent part): the final HX-1-MT
-# verdict is issued only after the execution trigger (Claude 2) and the integrated SEC-004
-# (Claude 3) are merged (D37). Nothing here is a final verdict.
+# Final-integration (G4) evidence on the merged build (D44). Executable check != verdict: see the report.
 IMPLEMENTED = {
     "T1": ("tests/tenancy/test_real_stack_hx1.py", "test_T1_real_factories_changes_to_A_leave_B_and_C_untouched", "real factories + real business stores, in-memory config"),
     "T2": ("tests/tenancy/test_real_stack_hx1.py", "test_T2_profiles_of_C_are_mutually_independent_on_real_tools", "real factories + real tools, Gate"),
     "T3": ("tests/tenancy/test_real_stack_hx1.py", "test_T3_real_stack_50_plus_concurrent_runs_20_repeats", "52 threads x 20 repeats, real stack; PG-claim variant: tests/integration/test_t3_pg_real_stack.py"),
     "T6": ("tests/tenancy/test_real_stack_hx1.py", "test_T6_no_mutable_object_shared_between_real_compositions", "object graph + effects, real factories"),
+    "T4": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 [state_isolation] on PG stack + static guard; controls reached+detected"),
+    "T5": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 [tool_authorization],[no_bypass], G2-02/03 on PG stack"),
+    "T7": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 [identifier_collision_isolation],[foreign_equals_nonexistent] on PG stack"),
+    "T8": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 G2-01/02, [tenant_enforcement] on PG stack incl. header probe (D40)"),
+    "T9": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 G2-04 fail-closed matrix through RunWorker"),
+    "T10": ("tests/security_eval/test_hx1_final_evidence.py", "test_criterion_is_evidenced_on_the_real_stack", "SEC-004 [trace_privacy], G2-07 incl. key confinement (D39)"),
+    "T12": ("tests/tenancy/test_hx1_skeleton.py", "test_no_criterion_remains_a_skeleton", "no xfail skeletons; replays/recordings pinned; full regression recorded in the report"),
     "T11": ("tests/tenancy/test_core_neutrality_t11.py", "test_core_files_are_byte_identical_to_the_frozen_v1_1_manifest_except_the_approved_d39_delta", "static + byte manifest of hermes_core"),
 }
 # Earlier fake-factory evidence (composition level), kept as regression of the stand itself.
@@ -39,7 +44,5 @@ FAKE_STAND = {
 }
 # Independent part only: the remaining part of T12 (xfail skeletons removed, SEC-004 on the integrated
 # stack, final count) needs the merged work of Claude 2 and 3.
-PARTIAL = {
-    "T12": ("tests/test_t12_historical_evaluation_unchanged.py", "test_recordings_and_datasets_are_untouched", "replay 27+21 and recordings pinned to G0"),
-}
+PARTIAL: dict = {}
 STAND_READY: dict = {}

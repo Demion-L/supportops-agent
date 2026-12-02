@@ -1,27 +1,9 @@
-"""Executable skeleton of HX-1 Multi-Tenant criteria T1-T12.
-
-Every criterion starts as a strict xfail: when its owner implements the check the test turns into
-XPASS(strict) = failure, forcing the owner to remove the marker. Nothing here claims isolation.
-"""
-
-import pytest
+"""Catalogue of HX-1 Multi-Tenant criteria T1-T12. The strict-xfail skeletons are gone (G4): every
+criterion points at an executable check. Nothing here claims isolation by itself."""
 
 import pathlib
 
 from tests.tenancy.hx1_criteria import CRITERIA, FAKE_STAND, IMPLEMENTED, PARTIAL
-
-
-def _case(tid):
-    dim, story, owner, _ = CRITERIA[tid]
-    return pytest.param(
-        tid, id=f"{tid}-{dim.replace(' ', '_')}",
-        marks=pytest.mark.xfail(strict=True, raises=NotImplementedError, reason=f"{story} ({owner})"),
-    )
-
-
-@pytest.mark.parametrize("tid", [_case(t) for t in CRITERIA if t not in IMPLEMENTED])
-def test_criterion(tid):
-    raise NotImplementedError(tid)
 
 
 def test_catalogue_is_complete_and_owned():
@@ -35,3 +17,11 @@ def test_implemented_criteria_point_at_existing_checks():
     for path, name in refs:
         assert f"def {name}(" in (root / path).read_text(), (path, name)
     assert set(IMPLEMENTED) <= set(CRITERIA) and set(PARTIAL) <= set(CRITERIA)
+
+
+def test_no_criterion_remains_a_skeleton():
+    """G4: every criterion has an executable check; the strict-xfail skeleton list is empty."""
+    assert set(IMPLEMENTED) == set(CRITERIA)
+    assert [t for t in CRITERIA if t not in IMPLEMENTED] == []
+    root = pathlib.Path(__file__).resolve().parents[2]
+    assert (root / "tests/test_t12_historical_evaluation_unchanged.py").exists()
