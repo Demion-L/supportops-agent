@@ -233,7 +233,7 @@ def test_i8_security_errors_never_disclose_credentials_or_internals(pool, app, c
           one(app, "/v1/it/whoami"), one(app, "/v1/it/whoami", {"Authorization": "Basic abc"})]
     assert {r.status_code for r in rs} == {401}
     assert len({r.content.split(b"request_id")[0] for r in rs}) == 1
-    secret_part = key.split("_")[-1]
+    secret_part = key.rsplit(".", 1)[-1]  # the whole 256-bit secret (key = v1.<prefix>.<secret>); never a short fragment
     text = " ".join(r.text for r in rs) + caplog.text
     for needle in (tampered, key, secret_part, PEPPER, "Traceback", "psycopg", "api_credentials"):
         assert needle not in text
