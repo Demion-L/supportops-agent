@@ -459,7 +459,7 @@ class AgentRuntime:
                 result = self._run_pre_step(resolved, request)
             except PreStepDegrade as degrade:
                 self._degraded_answer = resolved.degraded_response
-                self._finish_degraded(degrade)
+                self._finish_degraded(degrade, resolved.capability_id)
                 return None
             if result.context is not None:
                 contexts.append(result.context)
@@ -477,7 +477,7 @@ class AgentRuntime:
         """Execute one pre-step, record its (filtered, bounded) trace, keep its outcome."""
 
         step = resolved.step
-        vocabulary = self.profile.trace_vocabulary
+        vocabulary = self.profile.vocabulary_for(resolved.capability_id)
         started_at = datetime.now(UTC)
 
         def record(trace_input, trace_output, trace_error, *, core_error=False):
@@ -555,7 +555,10 @@ class AgentRuntime:
 
         # Полный ответ возвращается клиенту, но в trace — только метаданные.
         output: dict[str, object] = answer_metadata(answer)
-        output.update(filter_capability_trace(extra, self.profile.trace_vocabulary) or {})
+        output.update(filter_capability_trace(
+                extra, self.profile.vocabulary_for(self.profile.composer_capability_id)
+            )
+            or {})
 
         record_bounded(self.run_manager, AgentStepType.FINAL, output=output)
 
@@ -563,7 +566,7 @@ class AgentRuntime:
 
         return answer
 
-    def _finish_degraded(self, degrade: PreStepDegrade) -> None:
+    def _finish_degraded(self, degrade: PreStepDegrade, capability_id: str | None = None) -> None:
         """Детерминированное завершение при ожидаемом отказе pre-step режима degrade."""
 
         record_bounded(
@@ -574,7 +577,7 @@ class AgentRuntime:
                 "degraded": True,
                 **(
                     filter_capability_trace(
-                        degrade.final_trace, self.profile.trace_vocabulary
+                        degrade.final_trace, self.profile.vocabulary_for(capability_id)
                     )
                     or {}
                 ),

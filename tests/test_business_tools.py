@@ -1,6 +1,5 @@
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -10,7 +9,6 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from supportops_agent.business import mock_data
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
 from hermes_capabilities.supportops.authorization import support_agent_context
@@ -22,6 +20,25 @@ from hermes_capabilities.supportops.executor import (
     execute_tool_call,
 )
 from supportops_agent.business.refund_evaluation import check_refund_eligibility
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 ALL_TOOLS = {
     "lookup_order",
@@ -38,7 +55,7 @@ def run(name, trusted_customer_id=None, trusted_ticket_id=None, *, tools=None, *
         support_agent_context(),
         trusted_customer_id=trusted_customer_id,
         trusted_ticket_id=trusted_ticket_id,
-        registry=tools_by_name(tools) if tools is not None else None,
+        registry=tools_by_name(tools if tools is not None else support_tools(STORE)),
     )
 
 
@@ -107,7 +124,7 @@ def test_refund_tool_uses_injected_date_with_engine_boundaries():
     expected = {40: "allow", 41: "exception_eligible", 45: "exception_eligible", 46: "deny"}
     for days, decision in expected.items():
         out = check_refund_eligibility(
-            "order_008", trusted_customer_id="customer_001",
+            STORE, "order_008", trusted_customer_id="customer_001",
             today=delivered + timedelta(days=days),
         )
         assert out["decision"] == decision and out["days_since_delivery"] == days
@@ -127,9 +144,9 @@ def test_refund_tool_without_trusted_identity_reveals_nothing():
 
 
 def test_refund_check_does_not_modify_orders():
-    before = mock_data.ORDERS["order_008"].model_copy()
+    before = STORE.get_order("order_008")
     run("check_refund_eligibility", trusted_customer_id="customer_001", order_id="order_008")
-    assert mock_data.ORDERS["order_008"] == before
+    assert STORE.get_order("order_008") == before
 
 
 # --- create_support_case ----------------------------------------------------
@@ -141,7 +158,7 @@ def test_create_case_stores_and_returns_structured_result():
     case = result.output["case"]
     assert case["ticket_id"] == "t1" and case["priority"] == "high"
     assert case["status"] == "open"
-    assert mock_data.CASES[case["case_id"]].reason == "Damaged item"
+    assert STORE.cases_snapshot()[case["case_id"]].reason == "Damaged item"
 
 
 def test_duplicate_case_is_not_created_on_retry():
@@ -149,14 +166,14 @@ def test_duplicate_case_is_not_created_on_retry():
     retry = run_case("t1", reason="  damaged   ITEM ", priority="low")
     assert retry.output["outcome"] == "already_exists"
     assert retry.output["case"] == first.output["case"]  # priority not overwritten
-    assert len(mock_data.CASES) == 1
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_different_reason_or_ticket_creates_new_case():
     run_case("t1", reason="A", priority="low")
     run_case("t1", reason="B", priority="low")
     run_case("t2", reason="A", priority="low")
-    assert len(mock_data.CASES) == 3
+    assert len(STORE.cases_snapshot()) == 3
 
 
 @pytest.mark.parametrize(
@@ -172,7 +189,7 @@ def test_different_reason_or_ticket_creates_new_case():
 def test_create_case_rejects_invalid_arguments(arguments):
     with pytest.raises(ValidationError):
         ToolCall(call_id="c1", name="create_support_case", arguments=arguments)
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 @pytest.mark.parametrize("name", ["get_order_tracking", "check_refund_eligibility"])
@@ -196,7 +213,7 @@ def test_handler_crash_becomes_execution_failure(monkeypatch, name, arguments):
     def boom(**_):
         raise RuntimeError("storage down")
 
-    _tools = with_tool(SUPPORT_TOOLS, name, handler=boom)
+    _tools = with_tool(support_tools(STORE), name, handler=boom)
     result = run(name, tools=_tools, **arguments)
     assert result.output is None
     assert result.error == f"Tool '{name}' failed [tool_execution_error]"
@@ -205,7 +222,7 @@ def test_handler_crash_becomes_execution_failure(monkeypatch, name, arguments):
 
 
 def test_non_serializable_output_is_execution_failure(monkeypatch):
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lambda order_id, **_: {"d": object()})
+    _tools = with_tool(support_tools(STORE), "lookup_order", handler=lambda order_id, **_: {"d": object()})
     result = run("lookup_order", "customer_001", tools=_tools, order_id="order_001")
     assert result.output is None and result.error_type == "execution_failed"
 
@@ -227,16 +244,16 @@ def test_successful_result_has_no_error_type():
 # --- registry, schemas, descriptions -----------------------------------------
 
 def test_registry_contains_exactly_expected_tools_and_names_match_keys():
-    assert set(SUPPORT_TOOLS_BY_NAME) == ALL_TOOLS
-    assert all(key == d.name for key, d in SUPPORT_TOOLS_BY_NAME.items())
-    assert all(isinstance(d, ToolSpec) for d in SUPPORT_TOOLS_BY_NAME.values())
+    assert set(tools_by_name(support_tools(STORE))) == ALL_TOOLS
+    assert all(key == d.name for key, d in tools_by_name(support_tools(STORE)).items())
+    assert all(isinstance(d, ToolSpec) for d in tools_by_name(support_tools(STORE)).values())
 
 
 def test_llm_schemas_are_generated_from_registry():
     schemas = get_llm_tool_schemas()
-    assert [s["name"] for s in schemas] == list(SUPPORT_TOOLS_BY_NAME)
+    assert [s["name"] for s in schemas] == list(tools_by_name(support_tools(STORE)))
     for schema in schemas:
-        definition = SUPPORT_TOOLS_BY_NAME[schema["name"]]
+        definition = tools_by_name(support_tools(STORE))[schema["name"]]
         assert schema["type"] == "function"
         assert schema["description"] == definition.description
         params = schema["parameters"]
@@ -261,17 +278,17 @@ def test_existing_lookup_schemas_unchanged():
 
 
 def test_descriptions_are_meaningful_and_metadata_flags():
-    for d in SUPPORT_TOOLS_BY_NAME.values():
+    for d in tools_by_name(support_tools(STORE)).values():
         assert len(d.description) > 20
-    assert "NOT issue a refund" in SUPPORT_TOOLS_BY_NAME["check_refund_eligibility"].description
-    assert "duplicate" in SUPPORT_TOOLS_BY_NAME["create_support_case"].description
-    side_effects = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if d.has_side_effects}
+    assert "NOT issue a refund" in tools_by_name(support_tools(STORE))["check_refund_eligibility"].description
+    assert "duplicate" in tools_by_name(support_tools(STORE))["create_support_case"].description
+    side_effects = {n for n, d in tools_by_name(support_tools(STORE)).items() if d.has_side_effects}
     assert side_effects == {"create_support_case"}
-    assert not any(d.requires_approval for d in SUPPORT_TOOLS_BY_NAME.values())
+    assert not any(d.requires_approval for d in tools_by_name(support_tools(STORE)).values())
 
 
 def test_no_refund_or_cancel_tools_exist():
-    assert not any("cancel" in n or n in {"refund_order", "issue_refund"} for n in SUPPORT_TOOLS_BY_NAME)
+    assert not any("cancel" in n or n in {"refund_order", "issue_refund"} for n in tools_by_name(support_tools(STORE)))
 
 
 def test_unknown_tool_name_rejected():
@@ -321,7 +338,7 @@ def test_agent_runs_new_tools_and_sends_registry_schemas():
             _Response("r2", text="done"),
         ]
     )
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     ticket = SupportTicket(ticket_id="t9", customer_id="customer_001", message="refund?")
 
     assert agent.run(ticket) == "done"
@@ -332,7 +349,7 @@ def test_agent_runs_new_tools_and_sends_registry_schemas():
     # Результат инструмента уходит в LLM-контекст, но не в trace (SR-4).
     assert "'decision': 'allow'" in str(client.responses.calls)
     assert "decision" not in (tool_steps[0].output or {})
-    assert len(mock_data.CASES) == 1
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_agent_reports_invalid_new_tool_arguments_to_model():
@@ -342,9 +359,9 @@ def test_agent_reports_invalid_new_tool_arguments_to_model():
             _Response("r2", text="sorry"),
         ]
     )
-    agent = SupportAgent(client, context=support_agent_context())
+    agent = _new_agent(client, context=support_agent_context())
     agent.run(SupportTicket(ticket_id="t", customer_id="customer_001", message="hi"))
 
     step = next(s for s in agent.last_run.steps if s.step_type == "tool_execution")
     assert "Invalid arguments for tool 'create_support_case'" in step.error
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}

@@ -16,6 +16,8 @@ from hermes_service.db.errors import IdempotencyConflict, StorageFailure, Storag
 from hermes_service.ids import is_ticket_id, new_run_id, new_ticket_id
 from hermes_service.repositories import _inputs
 from hermes_service.repositories.protocols import CreateResult, TicketView
+from hermes_tenancy.config import TenantConfig, select_profile
+from hermes_tenancy.errors import ProfileRejected
 
 
 @dataclass
@@ -29,6 +31,7 @@ class InMemoryTicketRepository:
         self._lock = threading.Lock()
         self._by_id: dict[tuple[str, str], _Record] = {}
         self._by_key: dict[tuple[str, str], str] = {}
+        self._configs: dict[str, TenantConfig] = {}  # tenant -> active configuration (test seed)
         # Test-only fault switches (see tests/db/ticket_harness.py).
         self._unavailable = False
         self._fail_between_inserts = False
@@ -41,6 +44,7 @@ class InMemoryTicketRepository:
         customer_id: str,
         message: str,
         order_id: str | None,
+        profile: str | None = None,
     ) -> CreateResult:
         tenant, key, customer, text, order = _inputs.validate_create_args(
             tenant_id=tenant_id,
@@ -49,10 +53,16 @@ class InMemoryTicketRepository:
             message=message,
             order_id=order_id,
         )
-        request_hash = _inputs.compute_request_hash(customer, text, order)
+        requested = _inputs.validate_profile(profile)
+        request_hash = _inputs.compute_request_hash(customer, text, order, requested)
         with self._lock:
             if self._unavailable:
                 raise StorageUnavailable()
+            config = self._configs.get(tenant)  # same rule as the PostgreSQL repository
+            if config is None and requested is not None:
+                raise ProfileRejected("profile unavailable")
+            if config is not None:
+                select_profile(config, requested)
             known = self._by_key.get((tenant, key))
             if known is not None:
                 record = self._by_id[(tenant, known)]
@@ -89,6 +99,10 @@ class InMemoryTicketRepository:
             return None if record is None else record.ticket
 
     # --- test-only helpers -------------------------------------------------
+    def _set_active_config(self, config: TenantConfig) -> None:
+        with self._lock:
+            self._configs[config.tenant_id] = config
+
     def _counts(self) -> tuple[int, int]:
         with self._lock:
             return len(self._by_id), len(self._by_id)  # one run per ticket by construction

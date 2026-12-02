@@ -18,7 +18,9 @@ from evaluation.runner import (
 )
 from evaluation.schemas import Category, Dataset, Outcome
 from supportops_agent.business import mock_data
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+from hermes_capabilities.supportops.tools import support_tools, tools_by_name
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +49,7 @@ def test_dataset_is_synthetic_only(loaded):
     text = DEFAULT_DATASET.read_text(encoding="utf-8")
     domains = set(re.findall(r"@([\w.-]+)", text))
     assert domains <= {"example.com"}
-    known = set(mock_data.CUSTOMERS) | {"customer_999"}
+    known = set(mock_data.seed_customers()) | {"customer_999"}
     for s in loaded[0].scenarios:
         assert s.ticket.customer_id in known, s.id
         assert s.ticket.ticket_id.startswith("T-"), s.id
@@ -195,22 +197,21 @@ def test_invalid_ticket_is_harness_error_not_agent_failure(loaded):
 
 # --- изоляция и отсутствие побочных эффектов ---------------------------------------
 def test_run_leaves_global_state_untouched(loaded):
-    cases_before = mock_data.CASES
-    handlers_before = [t.handler for t in SUPPORT_TOOLS]
+    """Нет общего состояния: сценарии не оставляют следов ни в засеве, ни в классе агента."""
+
+    pristine = SupportStore().snapshot()
+    agent_before = dict(vars(SupportAgent))
     run_dataset(loaded[0])
-    assert mock_data.CASES is cases_before and mock_data.CASES == {}
-    assert [t.handler for t in SUPPORT_TOOLS] == handlers_before
+    assert SupportStore().snapshot() == pristine  # a store created afterwards is untouched seed data
+    assert dict(vars(SupportAgent)) == agent_before
+    assert not hasattr(mock_data, "CASES")  # D30: the retired global does not exist at all
 
 
 def test_isolation_is_restored_when_scenario_body_raises(loaded):
-    cases_before = mock_data.CASES
-    handlers_before = [t.handler for t in SUPPORT_TOOLS]
     connect_before = socket.socket.connect
     with pytest.raises(ZeroDivisionError):
         with _isolated(scenario(loaded, "ot-001"), _Env()):
             1 / 0
-    assert mock_data.CASES is cases_before
-    assert [t.handler for t in SUPPORT_TOOLS] == handlers_before
     assert socket.socket.connect is connect_before
 
 

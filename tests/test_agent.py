@@ -1,6 +1,5 @@
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -148,7 +147,7 @@ def test_agent_returns_tool_error_to_model(monkeypatch):
         raise RuntimeError("database connection failed")
 
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_tool)
+    _tools = with_tool(support_tools(), "lookup_order", handler=failing_tool)
     client = FailingOpenAI()
     agent = SupportAgent(client, context=support_agent_context(), tools=_tools)
 
@@ -798,7 +797,7 @@ def test_tool_execution_step_records_latency(monkeypatch):
         time.sleep(0.02)
         return {"order_id": order_id, "status": "delivered"}
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=slow_lookup_order)
+    _tools = with_tool(support_tools(), "lookup_order", handler=slow_lookup_order)
     client = FakeOpenAI()
     agent = SupportAgent(client, context=support_agent_context(), tools=_tools)
 

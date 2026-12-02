@@ -56,8 +56,9 @@ from pydantic import ValidationError
 from hermes_capabilities.supportops import agent as agent_module
 from supportops_agent.business import mock_data
 from hermes_capabilities.supportops.agent import SupportAgent
+from supportops_agent.business.store import SupportStore
 from evaluation.domains import supportops as support_domain
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, with_tool
+from hermes_capabilities.supportops.tools import support_tools, tools_by_name, with_tool
 
 REPO = Path(evaluation.__file__).resolve().parents[1]
 TEXT_ONLY, ONE_TOOL, SEQUENTIAL, MULTI_IN_TURN = "mi-002", "ot-001", "ot-002", "sc-002"
@@ -308,12 +309,15 @@ def test_r6_fingerprint_mismatch_when_request_differs(loaded, recorded):
 def test_r6_incompatible_agent_change_is_detected(loaded, recorded, monkeypatch):
     """Агентная логика изменилась (другой вывод инструмента) -> запись несовместима."""
 
-    original = next(t for t in SUPPORT_TOOLS if t.name == "get_order_tracking").handler
-    changed = with_tool(
-        SUPPORT_TOOLS, "get_order_tracking", handler=lambda **kw: {**original(**kw), "carrier": "OTHER"}
-    )
-    # Адаптер строит локальные инструменты из SUPPORT_TOOLS: изменённый вывод попадёт в запрос.
-    monkeypatch.setattr(support_domain, "SUPPORT_TOOLS", changed)
+    real = support_domain.support_tools
+
+    def changed(store, **kw):
+        tools = real(store, **kw)
+        original = next(t for t in tools if t.name == "get_order_tracking").handler
+        return with_tool(tools, "get_order_tracking", handler=lambda **a: {**original(**a), "carrier": "OTHER"})
+
+    # Адаптер строит локальные инструменты через support_tools(store): изменённый вывод попадёт в запрос.
+    monkeypatch.setattr(support_domain, "support_tools", changed)
     result = replay(loaded, recorded[ONE_TOOL])
     assert result.harness_error == "replay:fingerprint_mismatch"
 
@@ -322,12 +326,14 @@ def test_r6_model_or_tools_change_is_detected(loaded, recorded, monkeypatch):
     monkeypatch.setattr("hermes_capabilities.supportops.agent.MODEL_NAME", "other-model")
     assert replay(loaded, recorded[ONE_TOOL]).harness_error == "replay:fingerprint_mismatch"
     monkeypatch.undo()
-    definition = next(t for t in SUPPORT_TOOLS if t.name == "get_order_tracking")
-    monkeypatch.setattr(
-        support_domain,
-        "SUPPORT_TOOLS",
-        with_tool(SUPPORT_TOOLS, "get_order_tracking", description=definition.description + " (changed)"),
-    )
+    real = support_domain.support_tools
+
+    def changed(store, **kw):
+        tools = real(store, **kw)
+        definition = next(t for t in tools if t.name == "get_order_tracking")
+        return with_tool(tools, "get_order_tracking", description=definition.description + " (changed)")
+
+    monkeypatch.setattr(support_domain, "support_tools", changed)
     assert replay(loaded, recorded[ONE_TOOL]).harness_error == "replay:fingerprint_mismatch"
 
 
@@ -607,13 +613,11 @@ def test_r13_incomplete_snapshot_can_be_neither_saved_nor_loaded(loaded, tmp_pat
 
 
 def test_r14_state_restored_after_recording_failures(loaded, tmp_path):
-    handlers = [t.handler for t in SUPPORT_TOOLS]
-    cases, connect = mock_data.CASES, socket.socket.connect
+    pristine, connect = SupportStore().snapshot(), socket.socket.connect
     for text in ("mail leak.me@gmail.com", "SYNTH_SECRET_EVAL_7f3a9c"):
         record_one(loaded, SEQUENTIAL, _answer(text))
         record_one(loaded, UPSTREAM_ERROR)
-    assert [t.handler for t in SUPPORT_TOOLS] == handlers
-    assert mock_data.CASES is cases and mock_data.CASES == {}
+    assert SupportStore().snapshot() == pristine  # no shared business state was touched
     assert socket.socket.connect is connect
 
 
@@ -680,11 +684,11 @@ def test_replay_checks_expected_outcomes(loaded, recorded):
 # === R15–R16: production-код, независимость от worktree ===============================
 def test_r15_replay_does_not_modify_production_objects(loaded, recorded):
     before_agent = dict(vars(SupportAgent))
-    before_handlers = [t.handler for t in SUPPORT_TOOLS]
+    pristine = SupportStore().snapshot()
     run_dataset(loaded[0], ReplaySource(recorded))
     run_dataset(loaded[0], RecordSource())
     assert dict(vars(SupportAgent)) == before_agent
-    assert [t.handler for t in SUPPORT_TOOLS] == before_handlers
+    assert SupportStore().snapshot() == pristine
 
 
 def _source_digest(root: Path) -> dict[str, str]:

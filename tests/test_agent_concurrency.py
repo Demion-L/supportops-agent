@@ -15,6 +15,31 @@ from hermes_capabilities.supportops.agent import ConcurrentRunError, SupportAgen
 from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.classification import ClassificationError
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+class _StoreBoundAgent(SupportAgent):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("store", STORE)
+        super().__init__(*args, **kwargs)
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 TIMEOUT = 5
 IDENTITY = {"outcome": "identity_verification_required"}
@@ -78,7 +103,7 @@ def _ticket(tid="ticket_A", cust="customer_001"):
 
 
 def _agent(client, classifier=None):
-    return SupportAgent(client, classifier, context=support_agent_context())
+    return _new_agent(client, classifier, context=support_agent_context())
 
 
 def _start_blocked_run(agent, client, ticket=None):
@@ -236,13 +261,13 @@ def test_t5_reentrant_run_is_rejected_and_does_not_release_lock():
 def test_t6_stale_trusted_context_after_run_is_fail_closed():
     agent = _agent(_Client(first_call=_Call("legit")))
     agent.run(_ticket())
-    before = {k: v.model_dump() for k, v in mock_data.CASES.items()}
+    before = {k: v.model_dump() for k, v in STORE.cases_snapshot().items()}
     assert len(before) == 1
 
     result = agent.execute_function_call(_Call("after-run"))
 
     assert result.output == IDENTITY
-    assert {k: v.model_dump() for k, v in mock_data.CASES.items()} == before
+    assert {k: v.model_dump() for k, v in STORE.cases_snapshot().items()} == before
 
 
 # R2-T7
@@ -289,7 +314,7 @@ def test_t8_degraded_classification_releases_lock_and_context():
     assert agent.last_run.status == AgentRunStatus.COMPLETED
     assert _is_idle(agent)
     assert agent.execute_function_call(_Call()).output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
     assert "customer_002" not in agent.last_run.model_dump_json()
     agent.classifier = None
     agent.client = _Client()
@@ -308,7 +333,7 @@ def test_cross_thread_execution_cannot_use_active_run_context_or_trace():
     outputs = agent.execute_function_calls([_Call("foreign2", "call_f2")])
 
     assert outcome.output == IDENTITY
-    assert mock_data.CASES == {}  # nothing created under run A's identity
+    assert STORE.cases_snapshot() == {}  # nothing created under run A's identity
     assert len(outputs) == 1
     assert len(agent.last_run.steps) == steps_before  # A's trace untouched
     assert agent.run_manager.run.status == AgentRunStatus.RUNNING
@@ -317,7 +342,7 @@ def test_cross_thread_execution_cannot_use_active_run_context_or_trace():
 
     assert result["answer"] == "Safe answer."
     # the owner's own tool call still ran with its own trusted context
-    cases = list(mock_data.CASES.values())
+    cases = list(STORE.cases_snapshot().values())
     assert [(c.ticket_id, c.reason) for c in cases] == [("ticket_A", "owner-call")]
     assert agent.last_run.status == AgentRunStatus.COMPLETED
 
@@ -386,7 +411,7 @@ def test_acquire_is_non_blocking():
 # ---------------------------------------------------------------------------
 
 
-class _ActiveSpyAgent(SupportAgent):
+class _ActiveSpyAgent(_StoreBoundAgent):
     """`_run_active` reads follow a script (then fall back to the real value).
 
     Reproduces the exact B-1 interleaving: first read True, second read False.
@@ -406,7 +431,7 @@ class _ActiveSpyAgent(SupportAgent):
         self.__dict__["_real_run_active"] = value
 
 
-class _CountingAgent(SupportAgent):
+class _CountingAgent(_StoreBoundAgent):
     """Records reads of `state`, `run_manager`, `_run_owner` per thread.
 
     `on_read[name]` is a one-shot hook that fires only for reads made by the
@@ -452,7 +477,7 @@ def test_b1_t1_double_read_of_run_active_cannot_revive_stale_context():
     )
     agent.run(_ticket("ticket_A", "customer_001"))
     assert agent.state.ticket.ticket_id == "ticket_A"  # stale state is still there
-    before = {k: v.model_dump() for k, v in mock_data.CASES.items()}
+    before = {k: v.model_dump() for k, v in STORE.cases_snapshot().items()}
     steps_before = agent.last_run.model_dump_json()
 
     _ActiveSpyAgent._script = [True, False, False, False]
@@ -464,8 +489,8 @@ def test_b1_t1_double_read_of_run_active_cannot_revive_stale_context():
 
     assert result.output == IDENTITY
     assert len(outputs) == 1
-    assert {k: v.model_dump() for k, v in mock_data.CASES.items()} == before
-    assert all(c.reason != "stale" for c in mock_data.CASES.values())
+    assert {k: v.model_dump() for k, v in STORE.cases_snapshot().items()} == before
+    assert all(c.reason != "stale" for c in STORE.cases_snapshot().values())
     assert agent.last_run.model_dump_json() == steps_before  # trace not polluted
 
 
@@ -484,7 +509,7 @@ def test_b1_t2_run_finishing_during_ownership_check_cannot_leak_state():
     assert agent.count("state") == 0
     assert agent.count("_run_owner") == 1
     _finish(thread, client)
-    assert [c.reason for c in mock_data.CASES.values()] == ["owner"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["owner"]
     assert result["answer"] == "Safe answer."
 
 
@@ -516,7 +541,7 @@ def test_b1_t3_sequential_runs_same_thread_do_not_share_context():
 
     # second run, before its own trusted state exists: no run-A identity leaks
     assert seen["pre_state"] == [(None, IDENTITY)]
-    assert [c.reason for c in mock_data.CASES.values()] == ["run-A"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["run-A"]
     assert agent.last_run.ticket_id == "ticket_B"
 
 
@@ -525,7 +550,7 @@ def test_b1_t3b_same_thread_second_run_uses_only_its_own_ticket():
     agent.run(_ticket("ticket_A", "customer_001"))
     agent.client = _Client(first_call=_Call("run-B", "call_b"))
     agent.run(_ticket("ticket_B", "customer_002"))
-    assert sorted((c.ticket_id, c.reason) for c in mock_data.CASES.values()) == [
+    assert sorted((c.ticket_id, c.reason) for c in STORE.cases_snapshot().values()) == [
         ("ticket_A", "run-A"),
         ("ticket_B", "run-B"),
     ]
@@ -551,7 +576,7 @@ def test_b1_t4_foreign_thread_during_active_run_is_denied():
     _finish(thread, client)
 
     assert box["one"] == IDENTITY and len(box["many"]) == 1
-    assert [c.reason for c in mock_data.CASES.values()] == ["owner"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["owner"]
     assert steps_after == steps_before  # the foreign calls added nothing
     assert result["answer"] == "Safe answer."
 
@@ -575,7 +600,7 @@ def test_b1_t5_foreign_thread_right_after_run_is_denied():
     other.join(TIMEOUT)
 
     assert box["out"] == IDENTITY and len(box["many"]) == 1
-    assert [c.reason for c in mock_data.CASES.values()] == ["owner"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["owner"]
     assert agent.last_run.model_dump_json() == snapshot
 
 
@@ -598,7 +623,7 @@ def test_b1_t6_reentrant_execution_uses_only_the_current_run_identity():
 
     assert seen["res"] != IDENTITY
     assert isinstance(seen["nested"], ConcurrentRunError)
-    cases = list(mock_data.CASES.values())
+    cases = list(STORE.cases_snapshot().values())
     assert [(c.ticket_id, c.reason) for c in cases] == [("ticket_A", "reentrant")]
 
 
@@ -611,7 +636,7 @@ def test_b2_t1_manager_swap_between_check_and_record_is_harmless():
     other.complete()  # a finished trace that must never be written
     other_snapshot = other.run.model_dump_json()
 
-    class SwappingAgent(SupportAgent):
+    class SwappingAgent(_StoreBoundAgent):
         # Reads 1-2 (the old "is not None" / ".run.status" checks) see
         # `checked`; every later read sees `other`. A re-reading implementation
         # checks `checked` but records into `other`.
@@ -688,7 +713,7 @@ def test_b3_t3_new_run_after_aborted_run(exc):
     assert agent.last_run is not aborted
     assert agent.last_run.status == AgentRunStatus.COMPLETED
     assert aborted.status == AgentRunStatus.FAILED
-    assert [(c.ticket_id, c.reason) for c in mock_data.CASES.values()] == [
+    assert [(c.ticket_id, c.reason) for c in STORE.cases_snapshot().values()] == [
         ("ticket_B", "second")
     ]
 
@@ -706,7 +731,7 @@ def test_b3_t4_aborted_trace_rejects_late_events(exc):
     assert len(outputs) == 1
     assert agent.execute_function_call(_Call("late")).output == IDENTITY
     assert agent.last_run.model_dump_json() == snapshot
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # B3 / WP3-H1 F-1: even if recording the failure is itself interrupted, the
@@ -748,7 +773,7 @@ def test_b3_i7_i8_exception_and_degraded_semantics_unchanged():
 def test_b2_owner_is_published_before_run_manager():
     published = []
 
-    class OrderAgent(SupportAgent):
+    class OrderAgent(_StoreBoundAgent):
         @property
         def run_manager(self):
             return self.__dict__.get("_rm")
@@ -875,7 +900,7 @@ def test_h1_t7_t8_double_failure_trace_is_closed_and_context_unavailable(
     assert agent._trusted_state() is None
     assert agent._writable_manager() is None  # T8
     assert agent.last_run.model_dump_json() == snapshot
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # H1-T7b: late writes from a foreign thread are also refused after double failure.
@@ -900,7 +925,7 @@ def test_h1_t7b_foreign_thread_cannot_write_after_double_failure(monkeypatch):
     assert not thread.is_alive()
     assert seen["owner_view"] is None
     assert agent.last_run.model_dump_json() == snapshot
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # H1-T9: a subsequent run() works and does not inherit the closed marker.
@@ -918,7 +943,7 @@ def test_h1_t9_next_run_works_after_double_failure(monkeypatch):
 
     assert agent.last_run is not broken
     assert agent.last_run.status == AgentRunStatus.COMPLETED
-    assert [c.reason for c in mock_data.CASES.values()] == ["second"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["second"]
     # the new trace received its events; the broken one stayed untouched
     assert any(
         s.step_type == AgentStepType.TOOL_EXECUTION for s in agent.last_run.steps
@@ -974,13 +999,13 @@ def test_sv1_success_path_seal_failure_full_lifecycle(monkeypatch):
     assert agent._writable_manager() is None
     assert agent._trusted_state() is None
     assert done.model_dump_json() == snapshot  # closed despite failed seal
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
     agent.client = _Client(first_call=_Call("second"))
     assert agent.run(_ticket("ticket_B", "customer_002")) == "Safe answer."
     assert agent.last_run is not done
     assert agent.last_run.status == AgentRunStatus.COMPLETED
-    assert [c.reason for c in mock_data.CASES.values()] == ["second"]
+    assert [c.reason for c in STORE.cases_snapshot().values()] == ["second"]
 
 
 # H1: manual AgentRunManager contract (F-5 baseline) is still writable.

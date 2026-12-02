@@ -21,7 +21,7 @@ from hermes_core.runtime import UNKNOWN_TOOL_LABEL, _failure_code as _core_failu
 from hermes_core.trace import AgentStepType
 from hermes_core.tracing import safe_usage as _safe_usage
 
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, SUPPORT_TOOLS_BY_NAME
+from hermes_capabilities.supportops.tools import SUPPORT_TOOL_NAMES, support_tools
 from supportops_agent.business.policy import PolicyDecisionType
 from supportops_agent.business.refund_evaluation import (
     RefundEvaluationOrchestrator,
@@ -167,7 +167,7 @@ def _policy_decision_diagnostics(result) -> dict[str, object]:
 def _safe_tool_label(name) -> str:
     """Имя инструмента для trace: только ключ реестра, иначе фиксированная метка."""
 
-    if type(name) is str and name in SUPPORT_TOOLS_BY_NAME:
+    if type(name) is str and name in SUPPORT_TOOL_NAMES:
         return name
     return UNKNOWN_TOOL_LABEL
 
@@ -323,9 +323,9 @@ def support_capability(
     classifier: TicketClassifier | None,
     refund_evaluator: RefundEvaluationOrchestrator | None,
     *,
-    tools: Sequence[ToolSpec] = SUPPORT_TOOLS,
+    tools: Sequence[ToolSpec] | None = None,
 ) -> Capability:
-    """``tools`` — локальная конфигурация инструментов (по умолчанию неизменяемые SupportOps)."""
+    """``tools`` — локальная конфигурация инструментов (``None`` — ``support_tools()`` над новым стором)."""
 
     steps = []
     if classifier is not None:
@@ -334,7 +334,7 @@ def support_capability(
         steps.append(RefundEvaluationStep(refund_evaluator))
     return Capability(
         id=SUPPORT_CAPABILITY_ID,
-        tools=tuple(tools),
+        tools=tuple(tools if tools is not None else support_tools()),
         pre_steps=tuple(steps),
         composer=RefundComposer() if refund_evaluator is not None else None,
         trace_vocabulary=_trace_vocabulary(refund_evaluator),

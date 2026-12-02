@@ -45,6 +45,22 @@ class ResolvedProfile:
     model: str
     max_steps: int
     trusted_keys: frozenset[str]
+    # Contracts v1.1 (HERMES-E2P03, P3): closed trace vocabularies per owning capability. A trace
+    # value emitted on behalf of a capability is checked against ITS vocabulary only. The merged
+    # ``trace_vocabulary`` above is kept for readers; it is no longer used to filter when this
+    # mapping is present. A profile built without it (empty mapping) keeps the v1 merged filter.
+    trace_vocabulary_by_capability: Mapping[str, Mapping[str, frozenset[str]]] = MappingProxyType({})
+    composer_capability_id: str | None = None
+
+    def vocabulary_for(self, capability_id: str | None) -> Mapping[str, frozenset[str]]:
+        """Vocabulary that may filter trace data of ``capability_id`` (fail-closed when unknown)."""
+
+        if not self.trace_vocabulary_by_capability:
+            return self.trace_vocabulary
+        return self.trace_vocabulary_by_capability.get(capability_id, _EMPTY_VOCABULARY)
+
+
+_EMPTY_VOCABULARY: Mapping[str, frozenset[str]] = MappingProxyType({})
 
 
 def _check_tool(spec: ToolSpec, trusted_keys: frozenset[str]) -> None:
@@ -101,6 +117,8 @@ class CapabilityRegistry:
         step_names: set[str] = set()
         composer: FinalComposer | None = None
         vocabulary: dict[str, frozenset[str]] = {}
+        by_capability: dict[str, Mapping[str, frozenset[str]]] = {}
+        composer_capability_id: str | None = None
 
         for cap in selected:
             for spec in cap.tools:
@@ -123,6 +141,8 @@ class CapabilityRegistry:
                 if composer is not None:
                     raise RegistryError("more than one final composer")
                 composer = cap.composer
+                composer_capability_id = cap.id
+            by_capability[cap.id] = MappingProxyType(dict(cap.trace_vocabulary))
             for key, values in cap.trace_vocabulary.items():
                 vocabulary[key] = vocabulary.get(key, frozenset()) | values
 
@@ -143,4 +163,6 @@ class CapabilityRegistry:
             model=profile.model,
             max_steps=profile.max_steps,
             trusted_keys=profile.trusted_keys,
+            trace_vocabulary_by_capability=MappingProxyType(by_capability),
+            composer_capability_id=composer_capability_id,
         )

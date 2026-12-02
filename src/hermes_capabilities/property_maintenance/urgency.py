@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from types import MappingProxyType
 
 from dataclasses import dataclass
 
@@ -35,7 +36,7 @@ class UrgencyDecision:
     requires_approval: bool  # аварийный расход сверх STANDARD_SPEND_LIMIT возможен
 
 
-_SLA = {Urgency.EMERGENCY: 2, Urgency.URGENT: 24, Urgency.ROUTINE: 120, Urgency.COSMETIC: 480}
+_SLA = MappingProxyType({Urgency.EMERGENCY: 2, Urgency.URGENT: 24, Urgency.ROUTINE: 120, Urgency.COSMETIC: 480})
 
 
 def _has(text: str, needles: tuple[str, ...]) -> bool:

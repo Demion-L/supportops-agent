@@ -51,6 +51,7 @@ def insert_credential(pool, *, tenant="tenant-a", scopes=("tickets:read",), pepp
     credential_id = str(uuid.uuid4())
     key_hash = secret_hash or compute_key_hash(pepper, key.prefix, key.secret)
     with pool.connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id) VALUES (%s) ON CONFLICT (tenant_id) DO NOTHING", (tenant,))  # 0002 FK target
         conn.execute(
             "INSERT INTO api_credentials (credential_id, tenant_id, key_prefix, key_hash, "
             "pepper_id, scopes, expires_at, revoked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -138,6 +139,7 @@ def test_hash_stored_as_bytes_is_the_only_secret_comparison(pool, verifier):
     key = generate_api_key()
     # Row whose hash is the raw secret bytes instead of HMAC: must not authenticate.
     with pool.connection() as conn:
+        conn.execute("INSERT INTO tenants (tenant_id) VALUES ('tenant-a') ON CONFLICT (tenant_id) DO NOTHING")  # 0002 FK target
         conn.execute(
             "INSERT INTO api_credentials (credential_id, tenant_id, key_prefix, key_hash, "
             "pepper_id, scopes) VALUES (%s, 'tenant-a', %s, %s, 'p1', %s)",

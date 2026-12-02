@@ -1,8 +1,7 @@
 """Orchestration, intent routing, security boundaries, trace и prompt injection."""
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -13,6 +12,7 @@ from datetime import date
 import pytest
 
 from supportops_agent.business import mock_data
+from supportops_agent.business.store import SupportStore
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
 from supportops_agent.classification import (
@@ -50,14 +50,15 @@ def ticket(order_id=None, customer="customer_001", message="Refund please"):
 
 def make(provider=None, engine=None):
     return RefundEvaluationOrchestrator(
-        provider or VerifiedRefundFactsProvider(), engine or RefundPolicyEngine(), TODAY
+        provider or VerifiedRefundFactsProvider(READONLY_STORE), engine or RefundPolicyEngine(), TODAY
     )
+
+
+READONLY_STORE = SupportStore()  # evaluation never writes: shared read-only instance is safe here
 
 
 def state():
-    return copy.deepcopy(
-        (mock_data.ORDERS, mock_data.CUSTOMERS, mock_data.TRACKING, mock_data.CASES)
-    )
+    return READONLY_STORE.snapshot()
 
 
 # ---------- orchestration ----------
@@ -161,10 +162,10 @@ def test_policy_engine_failure_is_not_allow_and_hides_exception_text():
     assert "secret-token-xyz" not in r.model_dump_json()
 
 
-def test_delivered_without_date_goes_to_human_review(monkeypatch):
-    o = mock_data.ORDERS["order_008"].model_copy(update={"delivered_at": None})
-    monkeypatch.setitem(mock_data.ORDERS, "order_008", o)
-    r = make().evaluate(ticket("order_008"), cls())
+def test_delivered_without_date_goes_to_human_review():
+    orders = mock_data.seed_orders()
+    orders["order_008"] = orders["order_008"].model_copy(update={"delivered_at": None})
+    r = make(VerifiedRefundFactsProvider(SupportStore(orders=orders))).evaluate(ticket("order_008"), cls())
     assert (r.decision.decision, r.reason_code) == (D.HUMAN_REVIEW, "missing_delivery_date")
 
 
@@ -187,13 +188,13 @@ def test_orchestrator_does_not_accept_externally_built_facts():
 def test_policy_allow_does_not_authorize():
     r = make().evaluate(ticket("order_008"), cls())
     assert r.decision.decision == D.ALLOW and r.authorizes_action is False
-    assert not any("refund" in n and n != "check_refund_eligibility" for n in SUPPORT_TOOLS_BY_NAME)
-    assert "policy" not in " ".join(SUPPORT_TOOLS_BY_NAME)
+    assert not any("refund" in n and n != "check_refund_eligibility" for n in tools_by_name(support_tools()))
+    assert "policy" not in " ".join(tools_by_name(support_tools()))
 
 
 def test_evaluation_has_no_side_effects():
     before = state()
-    for o in mock_data.ORDERS:
+    for o in mock_data.seed_orders():
         make().evaluate(ticket(o), cls())
     assert state() == before
 

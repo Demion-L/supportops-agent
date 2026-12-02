@@ -60,8 +60,8 @@ from hermes_capabilities.supportops.capability import (  # noqa: F401
 )
 from hermes_capabilities.supportops.run_manager import AgentRunManager
 from hermes_capabilities.supportops.tools import (  # noqa: F401
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    SUPPORT_TOOL_NAMES,
+    support_tools,
     wrap_tools,
 )
 from hermes_core.tools import ToolSpec
@@ -69,6 +69,7 @@ from supportops_agent.business.refund_evaluation import (
     RefundEvaluationOrchestrator,
     RefundEvaluationResult,
 )
+from supportops_agent.business.store import SupportStore
 from supportops_agent.classification import TicketClassifier
 from supportops_agent.models import SupportTicket
 
@@ -85,7 +86,8 @@ class SupportAgent(AgentRuntime):
         context: ExecutionContext | None = None,
         policy: ToolAuthorizationPolicy | None = DEFAULT_POLICY,
         refund_evaluator: RefundEvaluationOrchestrator | None = None,
-        tools: Sequence[ToolSpec] = SUPPORT_TOOLS,
+        tools: Sequence[ToolSpec] | None = None,
+        store: SupportStore | None = None,
     ):
         """`classifier=None` отключает классификацию (поведение как раньше).
 
@@ -101,14 +103,18 @@ class SupportAgent(AgentRuntime):
 
         `tools` — локальная конфигурация инструментов этого агента (неизменяемые
         ``ToolSpec``; для harness — копии с обёрнутыми handler'ами, см. ``wrap_tools``).
-        Глобального реестра нет.
+        Глобального реестра нет. ``store`` — бизнес-хранилище этого агента (привязано к своему владельцу данных); без
+        ``store`` и ``tools`` агент получает НОВЫЙ засеянный стор (общего состояния между
+        агентами нет), доступный как ``agent.store``.
         """
+
+        self.store = store if store is not None else SupportStore()
 
         self._classifier = classifier
         self._context = context
         self._policy = policy
         self._refund_evaluator = refund_evaluator
-        self._tools = tuple(tools)
+        self._tools = tuple(tools if tools is not None else support_tools(self.store))
         super().__init__(client, self._build_profile())
 
     # Зависимости меняются только между прогонами: каждая смена пересобирает профиль

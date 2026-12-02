@@ -24,9 +24,9 @@ authority: authoritative
 | ---- | -------- | ------ | ---------- |
 | 00 | Genesis | COMPLETED (документы закоммичены: `f60350a`) | Идентичность, исследование, независимое ревью, Epoch II Roadmap. Hygiene — частично (см. Phase 01) |
 | 01 | Engineering Consolidation | COMPLETED (2026-11-28) | Repository Consolidation, Security Foundation, API-004 HTTP slice, Evaluation Framework, архив Agent Commons, Codebase Organization, Technical Identity Migration (`docs/hermes/11-technical-identity-migration.md`), верифицированная baseline: полный regression на PostgreSQL 16.16 — 1376 passed, 0 failed, 0 skipped (прогон дерева worktree; исполняемый код, тесты и конфигурация `main` идентичны — проверено `git diff`). Открытые ограничения: сверка MIS-0005 / Tactical Coordinatorium (governance, не блокер), нестабильная `StorageUnavailable` на PG (не воспроизводилась в двух последних полных прогонах), старые плоские пути импорта и `supportops_service` не сохранены |
-| 02 | Modular Execution Core | COMPLETED (в `main`, локально; не опубликовано) | Stories `HERMES-E2P02-01…07` COMPLETED. HX-1 (Phase 02 часть): CONFIRMED в границах эксперимента — 2 домена через общее ядро; PG 16: 1533 passed, 0 failed, 0 skipped (`docs/hermes/phase02/PHASE-02-VALIDATION.md`). Tenant isolation и универсальность для произвольных доменов не заявляются (Phase 03). Отложенные решения: `docs/hermes/phase02/CONTRACT-PROPOSALS-v1.1.md` |
-| 03 | Multi-Tenant Orchestration | READY | Не начата; требует отдельного запуска владельцем |
-| 04 | AI Dispatcher | PLANNED | |
+| 02 | Modular Execution Core | COMPLETED (опубликована в `origin/main` @ `6828502`, 2026-11-28; тег `hermes-core-contracts-v1` опубликован) | Stories `HERMES-E2P02-01…07` COMPLETED. HX-1 (Phase 02 часть): CONFIRMED в границах эксперимента — 2 домена через общее ядро; PG 16: 1533 passed, 0 failed, 0 skipped (`docs/hermes/phase02/PHASE-02-VALIDATION.md`). Tenant isolation и универсальность для произвольных доменов не заявляются (Phase 03). Отложенные решения: `docs/hermes/phase02/CONTRACT-PROPOSALS-v1.1.md` |
+| 03 | Multi-Tenant Orchestration | COMPLETED (2026-12-02; интеграция в `main`, публикация — см. `docs/hermes/phase03/DECISIONS-D45-D51-CLOSURE.md`) | Stories `HERMES-E2P03-01…08` COMPLETED. HX-1-MT: **CONFIRMED within declared experimental boundaries** (D45; T1–T12). PG 16: 2056 passed, 0 failed, 0 skipped, 0 xfailed; Agent Commons 72; replay 27+21 неизменны (`PHASE-03-FINAL-EVIDENCE.md`). Контракты: `hermes-core-contracts-v1.1`, `hermes-tenancy-contracts-v1`, `hermes-core-contracts-v1.2` (D46, D39; `CORE-CONTRACT-v1.2.md`). Не заявляется: непроверенные модели, недоверенные capabilities, production-масштаб, durable shared business state, DB-level isolation. Остаток: P7 / strict trace keys (D47). Условия коммерческой эксплуатации — D49 |
+| 04 | AI Dispatcher | PLANNED (готовность оценена: `docs/hermes/phase03/PHASE-04-READINESS.md`; не начата) | |
 | 05 | Communication & Integration | PLANNED | Email — высокий внешний риск, не в первый эксперимент |
 | 06 | Agent Delegation | PLANNED | KAIROS — спецификаций в репозитории нет |
 | 07 | Durable Orchestration | PLANNED | Пересекается с Epoch I STATE-001/002 |
@@ -58,6 +58,13 @@ authority: authoritative
 - **10:** Tenant Provisioning; Secrets Management; Operational Security; Resource Limits & Quotas; Data Retention & Privacy;
   Deployment; Operational Monitoring; Backup & Recovery; Commercial Pilot.
 
+## Сквозные направления (D13, D17–D20) — предложения, не фазы
+
+Не создают фаз и Stories, не перенумеровывают EVAL; scope текущих Stories не расширяется. Подробности — `docs/hermes/phase03/DECISIONS-D13-D20.md`.
+
+- **Secure Tool Execution (D13/D14/D15/D17):** Phase 03 — внутри Stories 02/05/07 (object-level поведенческие тесты, SEC-004); решение по Untrusted Tool Results — не позже Phase 05; Credential Isolation — предусловие реальных интеграций (Phase 05), полный Secrets Management — Phase 10.
+- **Evaluation Harness Evolution и Dataset Engineering (D18/D19):** сквозные; Live Evaluation (EVAL-002) — Phase 08 (D20), WP2 не утверждён, EVAL-003 без изменений.
+
 ## Сопоставление существующих Stories с Epoch II (идентификаторы и история сохраняются)
 
 | Story (Epoch I) | Epoch II фаза | Фактический статус |
@@ -69,7 +76,7 @@ authority: authoritative
 | SUPPORTOPS-EVAL-003 | 02 (Domain Coupling Analysis) | PLANNED; пересекается с GENESIS — судьбу решает владелец |
 | SUPPORTOPS-ACT-001…004 | 04, 07 (Human Escalation, Human Tasks, Side-Effect Control) | PLANNED; пересмотр scope — решение владельца |
 | SUPPORTOPS-STATE-001/002 | 07 | PLANNED; пересмотр scope после HX-1 |
-| SUPPORTOPS-SEC-004 | 03 (Cross-Tenant Security Evaluation) | PLANNED |
+| SUPPORTOPS-SEC-004 | 03 (Cross-Tenant Security Evaluation) | Multi-tenant каталог и интегрированный набор реализованы в рамках `HERMES-E2P03-07` (Phase 03 COMPLETED); сама Story SEC-004 в MONOLITH не финализировалась |
 | SUPPORTOPS-API-001…003 | 01/10 | PLANNED; API-001 фактически покрыта API-004 M01 |
 
 Новых Stories регистрация не создаёт; дублей нет. Stories для фаз 02+ создаются по решению владельца перед стартом фазы.

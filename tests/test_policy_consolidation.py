@@ -1,8 +1,7 @@
 """POLICY-003: единый источник правил, идентичность, serialization, ответ агента."""
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -18,8 +17,9 @@ import pytest
 from pydantic import ValidationError
 
 from supportops_agent.business import mock_data
+from supportops_agent.business.store import SupportStore
 from supportops_agent.business import refund_evaluation
-from supportops_agent.business import support_tools
+from supportops_agent.business import support_tools as business_tools
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import SUPPORT_AGENT_ALLOWED_TOOLS, support_agent_context
 from supportops_agent.classification import (
@@ -97,9 +97,12 @@ def ticket(order_id="order_008", customer="customer_001", message="Please refund
     return SupportTicket(ticket_id="t1", customer_id=customer, message=message, order_id=order_id)
 
 
+ROSTORE = SupportStore()  # read-only (evaluation never writes)
+
+
 def evaluator(today=TODAY, provider=None, engine=None):
     return RefundEvaluationOrchestrator(
-        provider or VerifiedRefundFactsProvider(), engine or RefundPolicyEngine(), today
+        provider or VerifiedRefundFactsProvider(ROSTORE), engine or RefundPolicyEngine(), today
     )
 
 
@@ -114,7 +117,7 @@ def run(t, client=None, ev="default", c=None):
 
 
 def state():
-    return copy.deepcopy((mock_data.ORDERS, mock_data.CUSTOMERS, mock_data.TRACKING, mock_data.CASES))
+    return ROSTORE.snapshot()
 
 
 def tool_run(name, trusted=None, **args):
@@ -127,8 +130,8 @@ def tool_run(name, trusted=None, **args):
 # ---------- F1: единый источник правил ----------
 
 def test_legacy_30_day_logic_is_gone():
-    assert not hasattr(support_tools, "REFUND_WINDOW_DAYS")
-    assert not hasattr(support_tools, "check_refund_eligibility")
+    assert not hasattr(business_tools, "REFUND_WINDOW_DAYS")
+    assert not hasattr(business_tools, "check_refund_eligibility")
     src = inspect.getsource(refund_evaluation.check_refund_eligibility)
     for forbidden in ("30", "created_at", "timedelta", "days", "window"):
         assert forbidden not in src, forbidden
@@ -149,9 +152,9 @@ def test_only_policy_engine_holds_refund_day_limits():
 @pytest.mark.parametrize("days", [0, 39, 40, 41, 45, 46, 69])
 def test_tool_matches_engine_for_same_facts_and_date(days):
     today = ORDER_008_DELIVERED + timedelta(days=days)
-    facts = VerifiedRefundFactsProvider().get_refund_facts("order_008")
+    facts = VerifiedRefundFactsProvider(ROSTORE).get_refund_facts("order_008")
     expected = RefundPolicyEngine().evaluate(facts=facts, today=today)
-    out = check_refund_eligibility("order_008", trusted_customer_id="customer_001", today=today)
+    out = check_refund_eligibility(ROSTORE, "order_008", trusted_customer_id="customer_001", today=today)
     assert out["decision"] == expected.decision.value
     assert out["reason_code"] == expected.reason_code
     assert out["policy_version"] == expected.policy_version
@@ -161,7 +164,7 @@ def test_tool_matches_engine_for_same_facts_and_date(days):
 def test_boundaries_40_41_45_46():
     got = {
         d: check_refund_eligibility(
-            "order_008", trusted_customer_id="customer_001",
+            ROSTORE, "order_008", trusted_customer_id="customer_001",
             today=ORDER_008_DELIVERED + timedelta(days=d))["decision"]
         for d in (40, 41, 45, 46)
     }
@@ -169,8 +172,8 @@ def test_boundaries_40_41_45_46():
 
 
 def test_tool_and_orchestrator_agree_for_every_order():
-    for oid, order in mock_data.ORDERS.items():
-        via_tool = check_refund_eligibility(oid, trusted_customer_id=order.customer_id)
+    for oid, order in mock_data.seed_orders().items():
+        via_tool = check_refund_eligibility(ROSTORE, oid, trusted_customer_id=order.customer_id)
         via_orch = evaluator().evaluate_order(oid, order.customer_id)
         assert via_tool["decision"] == via_orch.decision.decision.value
 
@@ -182,10 +185,10 @@ def test_invariant_same_inputs_same_decision():
 
 
 def test_tool_does_not_bypass_ownership():
-    out = check_refund_eligibility("order_002", trusted_customer_id="customer_001")
+    out = check_refund_eligibility(ROSTORE, "order_002", trusted_customer_id="customer_001")
     assert out["outcome"] == "order_not_verified" and "decision" not in out
-    assert check_refund_eligibility("order_008") == {"outcome": "identity_verification_required"}
-    assert check_refund_eligibility("order_008", trusted_customer_id="") == {
+    assert check_refund_eligibility(ROSTORE, "order_008") == {"outcome": "identity_verification_required"}
+    assert check_refund_eligibility(ROSTORE, "order_008", trusted_customer_id="") == {
         "outcome": "identity_verification_required"}
 
 
@@ -194,7 +197,7 @@ def test_policy_failure_in_tool_never_allows(monkeypatch):
         def evaluate(self, facts, today): raise RuntimeError("SECRET")
 
     monkeypatch.setattr(refund_evaluation, "RefundPolicyEngine", Boom)
-    out = check_refund_eligibility("order_008", trusted_customer_id="customer_001")
+    out = check_refund_eligibility(ROSTORE, "order_008", trusted_customer_id="customer_001")
     assert out["outcome"] == "policy_error" and "decision" not in out
     assert "SECRET" not in json.dumps(out)
 
@@ -270,13 +273,13 @@ def test_conflicting_order_ids_not_guessed():
 # ---------- F2: serialization ----------
 
 def test_order_model_dump_preserves_delivered_at_and_roundtrips():
-    order = mock_data.ORDERS["order_001"]
+    order = mock_data.seed_orders()["order_001"]
     dumped = order.model_dump()
     assert dumped["delivered_at"] == date(2026, 7, 24)
     assert OrderRecord.model_validate(dumped) == order
     j = order.model_dump(mode="json")
     assert j["delivered_at"] == "2026-07-24" and OrderRecord.model_validate(j) == order
-    assert mock_data.ORDERS["order_002"].model_dump()["delivered_at"] is None
+    assert mock_data.seed_orders()["order_002"].model_dump()["delivered_at"] is None
 
 
 def test_lookup_order_public_contract_is_stable():
@@ -293,13 +296,13 @@ def test_new_domain_fields_do_not_leak_through_lookup_order():
     class Extended(OrderRecord):
         internal_note: str = "SECRET"
 
-    order = Extended(**mock_data.ORDERS["order_001"].model_dump(), internal_note="SECRET")
-    public = support_tools.serialize_order_for_tool(order)
+    order = Extended(**mock_data.seed_orders()["order_001"].model_dump(), internal_note="SECRET")
+    public = business_tools.serialize_order_for_tool(order)
     assert "internal_note" not in public and "delivered_at" not in public
 
 
 def test_verified_facts_provider_still_reads_delivery_date():
-    assert VerifiedRefundFactsProvider().get_refund_facts("order_001").delivered_at == date(2026, 7, 24)
+    assert VerifiedRefundFactsProvider(ROSTORE).get_refund_facts("order_001").delivered_at == date(2026, 7, 24)
 
 
 # ---------- F4: ответ агента ----------
@@ -327,10 +330,11 @@ def test_allow_statement_says_no_refund_issued():
     assert "no refund has been issued yet" in answer
 
 
-def test_human_review_statement(monkeypatch):
-    o = mock_data.ORDERS["order_008"].model_copy(update={"delivered_at": None})
-    monkeypatch.setitem(mock_data.ORDERS, "order_008", o)
-    _, _, answer = run(ticket("order_008"))
+def test_human_review_statement():
+    orders = mock_data.seed_orders()
+    orders["order_008"] = orders["order_008"].model_copy(update={"delivered_at": None})
+    ev = evaluator(provider=VerifiedRefundFactsProvider(SupportStore(orders=orders)))
+    _, _, answer = run(ticket("order_008"), ev=ev)
     assert "requires additional review" in answer and "not a final decision" in answer
     assert "notified" not in answer and "forwarded" not in answer
 
@@ -423,20 +427,20 @@ def test_policy_allow_does_not_grant_tool_authorization_or_execute():
     r = evaluator().evaluate_order("order_008", "customer_001")
     assert r.decision.decision == D.ALLOW and r.authorizes_action is False
     assert agent.context == ctx and agent.context.allowed_tools == SUPPORT_AGENT_ALLOWED_TOOLS
-    assert not any(n in SUPPORT_TOOLS_BY_NAME for n in ("issue_refund", "refund_order", "approve_exception"))
+    assert not any(n in tools_by_name(support_tools()) for n in ("issue_refund", "refund_order", "approve_exception"))
     assert state() == before  # нулевые побочные эффекты
 
 
 def test_exception_eligible_is_not_execution():
     r = _grace_evaluator().evaluate_order("order_008", "customer_001")
     assert r.decision.decision == D.EXCEPTION_ELIGIBLE and r.authorizes_action is False
-    assert mock_data.ORDERS["order_008"].status.value == "delivered"
+    assert mock_data.seed_orders()["order_008"].status.value == "delivered"
 
 
 def test_evaluation_zero_side_effects_everywhere():
     before = state()
-    for oid, o in mock_data.ORDERS.items():
-        check_refund_eligibility(oid, trusted_customer_id=o.customer_id)
+    for oid, o in mock_data.seed_orders().items():
+        check_refund_eligibility(ROSTORE, oid, trusted_customer_id=o.customer_id)
         evaluator().evaluate_order(oid, o.customer_id)
     run(ticket("order_001"))
     assert state() == before
@@ -473,7 +477,7 @@ def test_default_evaluator_uses_trusted_components():
 
 
 def test_executor_flag_on_identity_bound_tools():
-    flagged = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if ("trusted_customer_id" in d.trusted_params)}
+    flagged = {n for n, d in tools_by_name(support_tools()).items() if ("trusted_customer_id" in d.trusted_params)}
     # SEC-003/M02: к refund-инструменту добавлены три инструмента чтения клиентских данных;
     # SEC-003/M04 (F-7, AC2): create_support_case требует trusted identity и trusted ticket.
     assert flagged == {

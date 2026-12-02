@@ -22,6 +22,7 @@ TRUSTED_CONTEXT_FACTORIES = {
     "hermes_core/contracts.py",  # the class itself
     "hermes_capabilities/supportops/agent.py",  # SupportAgent.run(): identity supplied by the app
     "hermes_capabilities/property_maintenance/capability.py",  # composition root of the second domain
+    "hermes_tenancy/trusted.py",  # the ONLY tenant-aware builder (E2P03; TenantComposer calls it)
 }
 
 

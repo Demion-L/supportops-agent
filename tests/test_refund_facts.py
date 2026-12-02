@@ -8,17 +8,17 @@ import pytest
 
 from supportops_agent.business import mock_data
 from supportops_agent.business import refund_facts
+from supportops_agent.business.store import SupportStore
 from supportops_agent.models import OrderRecord, OrderStatus
 from supportops_agent.business.policy import VerifiedRefundFacts
 from supportops_agent.business.refund_facts import OrderNotFoundError, VerifiedRefundFactsProvider
 
-provider = VerifiedRefundFactsProvider()
+STORE = SupportStore()  # read-only use only (the provider never writes)
+provider = VerifiedRefundFactsProvider(STORE)
 
 
 def snapshot():
-    return copy.deepcopy(
-        (mock_data.ORDERS, mock_data.CUSTOMERS, mock_data.TRACKING, mock_data.CASES)
-    )
+    return STORE.snapshot()
 
 
 def test_delivered_order_facts_and_provenance():
@@ -35,8 +35,8 @@ def test_delivered_order_facts_and_provenance():
 def test_delivery_date_is_not_tracking_last_update_or_created_at():
     for oid in ("order_001", "order_008"):
         f = provider.get_refund_facts(oid)
-        assert f.delivered_at != date.fromisoformat(mock_data.TRACKING[oid]["last_update"])
-        assert f.delivered_at != mock_data.ORDERS[oid].created_at
+        assert f.delivered_at != date.fromisoformat(mock_data.seed_tracking()[oid]["last_update"])
+        assert f.delivered_at != mock_data.seed_orders()[oid].created_at
 
 
 @pytest.mark.parametrize("oid", ["order_002", "order_003", "order_007"])
@@ -46,17 +46,14 @@ def test_undelivered_orders_have_no_delivery_date(oid):
     assert f.order_status in ("paid", "shipped")
 
 
-def test_delivered_without_date_is_reported_explicitly(monkeypatch):
-    monkeypatch.setitem(
-        mock_data.ORDERS,
-        "order_nodate",
-        OrderRecord(
-            order_id="order_nodate", customer_id="customer_001",
-            status=OrderStatus.DELIVERED, amount_cents=100, currency="EUR",
-            created_at=date(2026, 9, 1),
-        ),
+def test_delivered_without_date_is_reported_explicitly():
+    orders = mock_data.seed_orders()
+    orders["order_nodate"] = OrderRecord(
+        order_id="order_nodate", customer_id="customer_001",
+        status=OrderStatus.DELIVERED, amount_cents=100, currency="EUR",
+        created_at=date(2026, 9, 1),
     )
-    f = provider.get_refund_facts("order_nodate")
+    f = VerifiedRefundFactsProvider(SupportStore(orders=orders)).get_refund_facts("order_nodate")
     assert f.delivered_at is None
     assert f.provenance["delivered_at"] == "OrderRecord.delivered_at (absent)"
 
@@ -76,7 +73,7 @@ def test_owner_comes_from_order_record():
 
 def test_provider_is_read_only():
     before = snapshot()
-    for oid in mock_data.ORDERS:
+    for oid in mock_data.seed_orders():
         provider.get_refund_facts(oid)
         provider.get_order_customer_id(oid)
     assert snapshot() == before
@@ -98,5 +95,5 @@ def test_provider_has_no_llm_or_customer_claim_access():
 
 
 def test_delivered_at_preserved_in_domain_serialization():
-    dumped = mock_data.ORDERS["order_001"].model_dump()
+    dumped = mock_data.seed_orders()["order_001"].model_dump()
     assert dumped["delivered_at"] == date(2026, 7, 24)
