@@ -42,6 +42,7 @@ from hermes_capabilities.supportops.factory import SupportOpsCapabilityFactory
 from hermes_core.contracts import Capability, RunRequest
 from hermes_service.app import create_app
 from hermes_service.execution.executor import MinimalRunExecutor
+from hermes_service.execution.worker import RunWorker
 from hermes_service.repositories.credentials import PostgresCredentialRepository
 from hermes_service.repositories.run_store import PgRunStore
 from hermes_service.repositories.tenant_configs import PgTenantConfigRepository
@@ -319,10 +320,10 @@ class IntegratedRig:
         return self._recorder
 
     def drain(self, client, *, composer=None) -> int:
-        n, ex = 0, self.executor(client, composer=composer)
-        while ex.execute_next():
-            n += 1
-        return n
+        # G3: the OPERATIONAL mechanism (E2P03-06 RunWorker, drain mode) around the same executor.
+        result = RunWorker(self.executor(client, composer=composer)).drain()
+        assert result.reason == "idle", result       # a storage error would silently skip runs
+        return result.executed
 
     def row(self, ticket_id: str):
         with self.pool.connection() as c:

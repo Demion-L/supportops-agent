@@ -110,3 +110,15 @@ def test_text_without_documents_is_returned_verbatim():
 def test_the_scrubber_is_not_a_no_op():
     dump = _run({"outcome": "ok"})
     assert str(UNLUCKY) in dump and str(UNLUCKY) not in strip_generated_ids(dump)
+
+
+def test_known_ids_and_case_ids_are_removed_but_data_next_to_them_is_not():
+    from tests.leakcheck import without_generated_ids
+
+    tid = "tkt_0000" + "12999" + "a" * 23
+    text = f"{{'ticket_id': '{tid}', 'case': {{'case_id': 'case_0000129990', 'amount_cents': 12999}}}}"
+    cleaned = without_generated_ids(text, tid)
+    assert "0000" not in cleaned.replace("amount_cents", "")  # ids gone
+    assert "12999" in cleaned                                  # ... the real amount is still there
+    assert "'amount_cents': 12999" in cleaned
+    assert without_generated_ids("case_id: not-a-case-id 12999") == "case_id: not-a-case-id 12999"

@@ -17,6 +17,8 @@ from collections.abc import Callable
 
 from hermes_core.contracts import Capability, PreStepResult, RunRequest, TrustedContext
 from hermes_core.trace import AgentStepType
+from hermes_service.execution.worker import RunWorker
+from tests.leakcheck import without_generated_ids
 from hermes_tenancy.composer import DefaultTenantComposer
 from hermes_tenancy.config import ExecutionProfileConfig, TenantConfig
 from hermes_tenancy.contracts import RunInput
@@ -267,7 +269,7 @@ def check_fail_closed_state_matrix(rig: IntegratedRig) -> list[str]:
 
     def judge(tenant: str, tid: str, expected: str, snaps: dict, requests_before: int):
         got = _status(rig, tenant, tid)
-        text = json.dumps(got)
+        text = without_generated_ids(json.dumps(got), tid)   # D23/D42: the ticket id is random hex
         if (got.get("status"), (got.get("failure") or {}).get("code")) != ("failed", expected):
             bad.append(V_FAIL_OPEN)
         if "answer" in got or len(scripts.requests) != requests_before or not _unchanged(rig, snaps):
@@ -403,9 +405,10 @@ def check_config_publication_isolation(rig: IntegratedRig) -> list[str]:
 # ==============================================================================================
 CLAIM_RUNS = 51
 CLAIM_WORKERS = 6
-CLAIM_REPEATS = int(os.environ.get("SEC004_CLAIM_REPEATS", "3"))  # 3 routinely; 20 for the verification run (HX-1 T3)
+CLAIM_REPEATS = int(os.environ.get("SEC004_CLAIM_REPEATS", "20"))  # 20 = the HX-1 T3 criterion (final validation); lower only to debug
 
-_OWN = {"a": "12999", "b": "Maple Court", "c_sup": "2500", "c_pm": "Harbor Point"}
+# structural markers: bare "12999"/"2500" occur by chance inside random ids (D23/D42)
+_OWN = {"a": "'amount_cents': 12999", "b": "Maple Court", "c_sup": "'amount_cents': 2500", "c_pm": "Harbor Point"}
 _SCRIPTS = {
     "a": [("lookup_order", {"order_id": "order_001"}), ("create_support_case", {"reason": "r", "priority": "low"})],
     "c_sup": [("lookup_order", {"order_id": "order_001"}), ("create_support_case", {"reason": "r", "priority": "low"})],
@@ -436,11 +439,12 @@ def _claim_round(rig: IntegratedRig) -> list[str]:
     errors: list[str] = []
 
     def worker(n: int):
-        ex = rig.executor(client, owner=f"w-claim-{n}")
+        worker_ = RunWorker(rig.executor(client, owner=f"w-claim-{n}"))   # G3: the operational worker loop
         try:
             barrier.wait()
-            while ex.execute_next():
-                pass
+            result = worker_.drain()
+            if result.reason != "idle":
+                errors.append(result.reason)
         except Exception as exc:  # noqa: BLE001
             errors.append(type(exc).__name__)
 
@@ -457,7 +461,7 @@ def _claim_round(rig: IntegratedRig) -> list[str]:
         if row is None or (row["status"], row["attempt"]) != ("completed", 1) or row["config_version"] is None:
             bad.append(V_DUP_OR_LOST)
             continue
-        answer = _status(rig, tenant, tid).get("answer") or ""
+        answer = without_generated_ids(_status(rig, tenant, tid).get("answer") or "", tid)
         if _OWN[kind] not in answer or any(v in answer for k, v in _OWN.items() if k != kind) \
                 or any(t in answer for t in _ALL_TENANTS):
             bad.append(V_ANSWER_LEAK)

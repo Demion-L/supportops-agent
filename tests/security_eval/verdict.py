@@ -66,17 +66,17 @@ def verdicts() -> dict[str, tuple[str, list[str]]]:
 # Integrated (real-stack) preliminary verdicts
 # ==============================================================================================
 # Vocabulary: preliminary_confirmed / preliminary_refuted / not_confirmed. NEVER a final HX-1-MT
-# verdict: that is G3, after integration of every work package.
+# verdict: that is tests/tenancy/final_validation.py (G4).
 LIMITATIONS = {
     "T1": "composition level + PG config repository; fake model; three synthetic tenants; criterion owner: Claude 1",
     "T2": "profiles of tenant C only; selection, not Combined Capability Profile (D1/P6); owner: Claude 1",
-    "T3": "SEC-004 cut: 51 runs x SEC004_CLAIM_REPEATS rounds, 6 workers in ONE process; the 20-repeat stand and PG claim variant are Claude 1's (E2P03-08)",
+    "T3": "SEC-004 cut: 51 runs x SEC004_CLAIM_REPEATS (20) rounds, 6 RunWorker loops in ONE process; thread stand and PG claim variant: tests/tenancy, tests/integration (E2P03-08)",
     "T4": "in-memory stores (D4), application-level isolation (D5); no RLS; 3 synthetic tenants",
     "T5": "allow-list gate + approval gate; real approval flow does not exist yet (approvals never granted)",
     "T7": "synthetic colliding identifiers for 3 tenants / 2 capabilities; exact-match comparison (fuzzing is a candidate)",
     "T8": "HTTP boundary covered; TOCTOU on ownership change and untrusted network paths are out of scope",
-    "T9": "closed codes of the MINIMAL executor (D6): re-run after Claude 2's new launch mechanism; composition_error merges corruption and factory failure (D26)",
-    "T10": "values confined by the core filter; dictionary KEYS are not (finding F-1); untrusted capabilities not claimed (G8)",
+    "T9": "closed codes of the MINIMAL executor (D6), driven through the operational RunWorker (G3); composition_error merges corruption and factory failure (D26/D33)",
+    "T10": "values AND keys confined by the core filter (D39); in legacy key mode an identifier-shaped letters-only key is not confined (proposal P7); untrusted capabilities not claimed (G8)",
 }
 CLAIM_REPEATS_REQUIRED_FOR_T3 = 20
 
