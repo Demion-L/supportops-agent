@@ -5,7 +5,7 @@ from tests.security_eval.verdict import verdicts
 
 EXPECTED = {
     "T4": "confirmed",       # isolation of mutable business state (static guard in tests/test_no_global_business_state.py)
-    "T5": "confirmed",
+    "T5": "not_confirmed",   # domain half only (G2-02/G2-03 need the real stack: see the integrated verdict)
     "T7": "confirmed",
     "T3": "not_confirmed",   # domain half only; integrated 50x20 stand + PG claim after G2
     "T8": "not_confirmed",   # domain half confirmed; HTTP 404/422 + TenantMismatch at new_runtime wait for G2

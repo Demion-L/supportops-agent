@@ -400,6 +400,9 @@ def check_concurrent_same_request_is_created_once(rig: LocalRig) -> list[str]:
 def check_fail_closed(rig: LocalRig) -> list[str]:
     from hermes_capabilities.errors import CapabilityConfigurationError
 
+    # the local rig builds the capability directly (factory error); the integrated composer maps any
+    # factory refusal to a closed composition code (CompositionRejected)
+    refusals = getattr(rig, "refusal_types", (CapabilityConfigurationError,))
     bad: list[str] = []
     before = _snapshots(rig)
     for tenant, profile, settings in (
@@ -411,7 +414,7 @@ def check_fail_closed(rig: LocalRig) -> list[str]:
         try:
             rig.compose(tenant, profile, settings=settings)
             bad.append(V_NO_FAIL_CLOSED)
-        except CapabilityConfigurationError:
+        except refusals:
             pass
     if _snapshots(rig) != before:
         bad.append(V_STORE_MUTATED)

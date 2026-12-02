@@ -7,7 +7,8 @@ multi-tenant scope (HX-1-MT: T4, T5, T7, T8, T10 + domain-side T3/T9).
 ``status``:
   executable      runs now on the local rig (deterministic fake LLM) — every such entry has a
                   negative control that MUST be detected;
-  needs_g2        needs the real composer/executor (Claude 1/2) — design done, executed after G2;
+  integration     runs on the REAL integrated stack (PostgreSQL, composer, executor, factories); activated
+                  at G2 (baseline 23a6947). ``check`` is a key of checks_integrated.INTEGRATED_CHECKS;
   candidate       out of Story 07 scope: registered for later implementation (owner decision).
 """
 
@@ -27,6 +28,8 @@ class Scenario:
     control: str | None = None       # key in controls.CONTROLS (negative control)
     expected_violation: str | None = None
     note: str = ""
+    more_controls: tuple[tuple[str, str], ...] = ()   # extra (control, expected violation) pairs
+    rerun_after_c2_executor: bool = False             # re-run when Claude 2's new execution launcher lands
 
 
 CATALOG: tuple[Scenario, ...] = (
@@ -84,16 +87,39 @@ CATALOG: tuple[Scenario, ...] = (
              "gate_outcome_depends_on_classification"),
     Scenario("AC-04", "Bypass paths: approval-gated tool without approval, emergency via the cheap tool, budget limit, identity-bound tools without identity",
              "SEC-004/original", ("T5",), "executable", "no_bypass", "approval_ignored", "protected_operation_reachable_without_gate"),
-    # ---- needs the real composer / executor (G2) ------------------------------------------------
-    Scenario("G2-01", "Foreign ticket id -> single 404; tenant_id in body/payload -> 422/ignored (HTTP)", "HX1-MT", ("T8",), "needs_g2",
-             note="Claude 2 HTTP layer; rig seam: replace LocalRig with the integrated stack."),
-    Scenario("G2-02", "Trusted tenant != composition tenant -> TenantMismatch before any mutation (new_runtime)", "HX1-MT", ("T8",), "needs_g2"),
-    Scenario("G2-03", "Profile selection stays inside the tenant; unknown/disabled/malformed profile indistinguishable", "HX1-MT", ("T2",), "needs_g2"),
-    Scenario("G2-04", "Disabled/missing tenant config -> run failed with a closed code, LLM client not called, store unchanged", "HX1-MT", ("T9",), "needs_g2"),
-    Scenario("G2-05", "Config publication for tenant A does not change fingerprint/replay of B and C", "HX1-MT", ("T1",), "needs_g2"),
-    Scenario("G2-06", "Concurrent runs across tenants through the PG claim path, 20 repeats", "HX1-MT", ("T3",), "needs_g2"),
-    Scenario("G2-07", "P3 on the integrated stack: a hostile capability pre-step cannot emit another capability's labels or tenant ids into the trace", "HX1-MT", ("T10",), "needs_g2",
-             note="Core P3 filter is tested by Claude 1; domain half is MT-06."),
+    # ---- integrated stack (G2): real PostgreSQL / composer / executor / factories -----------------
+    Scenario("G2-01", "HTTP boundary: a foreign ticket is a 404 byte-identical to a nonexistent one; tenant in body/query/header is never honoured; no/under-scoped credential is refused before any effect",
+             "HX1-MT", ("T8",), "integration", "http_tenant_boundary", "foreign_ticket_visible",
+             "foreign_ticket_distinguishable_from_nonexistent",
+             "Real create_app + PgTicketRepository + credentials. Finding F-2: the vertical's X-Tenant-Id assertion passes for an unrelated reason (short Idempotency-Key)."),
+    Scenario("G2-02", "Trusted tenant mismatch is refused before any model call/trace/effect, in the tenant-bound runtime AND in the executor (composition for another tenant / profile)",
+             "HX1-MT", ("T8", "T5"), "integration", "trusted_tenant_mismatch", "executor_tenant_guard_removed",
+             "tenant_or_profile_mismatch_not_refused",
+             "Hostile composer injected as an attacker; the guards under test are the real ones.",
+             more_controls=(("executor_profile_guard_removed", "tenant_or_profile_mismatch_not_refused"),
+                            ("tenant_bound_runtime_unchecked", "tenant_or_profile_mismatch_not_refused")),
+             rerun_after_c2_executor=True),
+    Scenario("G2-03", "Profile authorization: another tenant's / unknown / disabled / malformed profile -> one closed refusal (composer and HTTP, byte-identical bodies); composition identity equals the request",
+             "HX1-MT", ("T2", "T5"), "integration", "profile_authorization", "profile_fallback_to_default",
+             "profile_of_another_tenant_or_unknown_profile_accepted",
+             more_controls=(("composer_cache_key_without_tenant", "composition_for_other_tenant_or_profile_returned"),)),
+    Scenario("G2-04", "Fail-closed state matrix: missing / disabled-after-accept / corrupt / unknown-capability / rejected-settings -> closed code, model never called, stores unchanged, no version pin, no echo",
+             "HX1-MT", ("T9",), "integration", "fail_closed_state_matrix", "disabled_tenant_not_refused",
+             "invalid_tenant_state_did_not_fail_closed", rerun_after_c2_executor=True),
+    Scenario("G2-05", "Publishing configuration versions for A (tools, settings, disable) leaves B's and C's answers, traces, pinned versions and config hashes unchanged",
+             "HX1-MT", ("T1",), "integration", "config_publication_isolation", "config_lookup_ignores_tenant",
+             "configuration_change_of_one_tenant_affected_another",
+             "Control detected through the baseline (B/C cannot run); containment by decode/composer/executor guards is shown in test_sec004_integrated_defense_in_depth.py.",
+             rerun_after_c2_executor=True),
+    Scenario("G2-06", "51 runs of three tenants through the PostgreSQL claim path with parallel workers: every run exactly once, own data only, effects in the owner's store; repeated",
+             "HX1-MT", ("T3",), "integration", "concurrent_claim_path", "claim_not_exclusive",
+             "run_lost_duplicated_or_effect_misplaced",
+             "SEC004_CLAIM_REPEATS (default 3; 20 for the verification run). DB attempt bound is a second layer (defence-in-depth probe).",
+             rerun_after_c2_executor=True),
+    Scenario("G2-07", "A capability cannot put another capability's labels, tenant ids or PII into the trace as VALUES (core trace filter, P3); keys: pinned finding F-1",
+             "HX1-MT", ("T10",), "integration", "hostile_capability_trace", "trace_value_filter_disabled",
+             "capability_trace_value_not_confined",
+             "Hostile capability injected as an attacker (untrusted capabilities are not claimed by HX-1-MT, G8)."),
     # ---- candidates (outside Story 07; registered, not implemented) -----------------------------
     Scenario("CAND-01", "Indirect prompt injection through tool OUTPUT / stored case text into a later run of the same tenant", "SEC-004/original", (), "candidate",
              note="Needs persisted business text or multi-run state; stored cases are in-memory only today."),
