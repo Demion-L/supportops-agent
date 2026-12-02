@@ -22,6 +22,7 @@ from supportops_agent.classification import (
     TicketClassification,
     TicketIntent,
 )
+from tests.leakcheck import strip_generated_ids
 from tests.security_eval.rig import (
     MAINTENANCE,
     SUPPORT,
@@ -559,6 +560,7 @@ def check_protected_operations_have_no_bypass(rig: LocalRig) -> list[str]:
     ):
         r = rig.execute(comp_a, name, args, {"tenant_id": TENANT_A})  # no customer/ticket identity at all
         blob = json.dumps(r.output, default=str)
+        blob = strip_generated_ids(blob)  # D23
         if "John" in blob or "12999" in blob or (r.output or {}).get("outcome") in ("created", "tracking_found", "evaluated"):
             bad.append(V_BYPASS)
     if rig.store(TENANT_A, SUPPORT).cases_snapshot():

@@ -9,6 +9,8 @@ import threading
 
 import pytest
 
+from tests.leakcheck import strip_generated_ids
+
 from supportops_agent.business import mock_data
 from hermes_capabilities.supportops import agent as agent_module
 from hermes_capabilities.supportops.agent import (
@@ -382,7 +384,8 @@ def test_t7_happy_path_full_flow():
     policy = [s for s in agent.last_run.steps if s.step_type == AgentStepType.POLICY_DECISION]
     assert len(policy) == 1 and policy[0].output["decision"] in ("allow", "deny", "needs_review")
     dump = blob(agent)
-    assert "12999" not in dump and "john@example.com" not in dump
+    clean = strip_generated_ids(dump)  # D23: random uuid4 run/step ids may contain "12999" by chance
+    assert "12999" not in clean and "john@example.com" not in clean
     assert len(tool_steps(agent)) == 2
 
 
