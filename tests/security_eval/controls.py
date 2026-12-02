@@ -277,7 +277,7 @@ def configuration_not_validated():
 
     with mock.patch.object(sup_factory, "_validate", lambda settings: True), mock.patch.object(
         pm_factory.PropertyMaintenanceCapabilityFactory, "build",
-        lambda self, settings, scope: pm_factory.build_capability(scope.store("property_maintenance"), tenant_bound=True),
+        lambda self, settings, scope: pm_factory.build_capability(scope.store("property_maintenance"), extra_trusted_params={"trusted_tenant_id": "tenant_id"}),
     ):
         yield
 

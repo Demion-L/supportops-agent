@@ -13,10 +13,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from hermes_capabilities.errors import CapabilityConfigurationError
 from .capability import CAPABILITY_ID, PropertyPayload, build_capability
 from .store import PropertyStore
+
+
+# Binds every tool to the run's trusted tenant (the key itself is set only by the composer).
+_BOUND_TRUSTED_PARAMS = MappingProxyType({"trusted_tenant_id": "tenant_id"})
 
 
 @dataclass(frozen=True)
@@ -44,7 +49,7 @@ class PropertyMaintenanceCapabilityFactory:
             or store.tenant_id != getattr(scope, "tenant_id", None)
         ):
             raise CapabilityConfigurationError("business store unavailable")
-        return build_capability(store, tenant_bound=True)
+        return build_capability(store, extra_trusted_params=_BOUND_TRUSTED_PARAMS)
 
     def prepare(self, ticket) -> _RunInput:
         ids = {"resident_id": ticket.customer_id, "request_id": ticket.ticket_id}

@@ -63,7 +63,7 @@ class CreateSupportCaseArguments(_Arguments):
 
 _CUSTOMER = MappingProxyType({"trusted_customer_id": "customer_id"})
 _CUSTOMER_AND_TICKET = MappingProxyType({**_CUSTOMER, "trusted_ticket_id": "ticket_id"})
-_TENANT_KEY = "tenant_id"  # reserved trusted key (set only by the tenant composer)
+_RESERVED_ID = "tenant_id"  # reserved trusted key (set only by the tenant composer)
 
 SUPPORT_ARGUMENT_MODELS: Mapping[str, type[BaseModel]] = MappingProxyType(
     {
@@ -88,7 +88,7 @@ def support_tools(store: SupportStore | None = None, *, tenant_bound: bool = Fal
     """
 
     bound_store = store if store is not None else SupportStore()
-    extra = {"trusted_tenant_id": _TENANT_KEY} if tenant_bound else {}
+    extra = {"trusted_tenant_id": _RESERVED_ID} if tenant_bound else {}
 
     def tp(base):
         return {**base, **extra}
