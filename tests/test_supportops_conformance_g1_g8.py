@@ -20,12 +20,12 @@ from core_toy_domain import FakeClient, call_item  # noqa: E402
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
 from hermes_capabilities.supportops.capability import support_capability
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, with_tool, wrap_tools
+from hermes_capabilities.supportops.tools import support_tools, tools_by_name, with_tool, wrap_tools
 from hermes_core.contracts import RunRequest, TrustedContext
 from hermes_core.executor import execute_tool_call
 from hermes_core.runtime import AgentRuntime, ConcurrentRunError
 from hermes_core.trace import AgentRunStatus, AgentStepType
-from supportops_agent.business import mock_data
+from supportops_agent.business.store import SupportStore
 from supportops_agent.business.refund_evaluation import default_refund_evaluator
 from supportops_agent.classification import ClassificationError, ClassificationResult, TicketClassification
 from supportops_agent.models import SupportTicket
@@ -35,9 +35,13 @@ OWN, FOREIGN = "order_001", "order_002"  # order_002 belongs to customer_002
 CASE = json.dumps({"reason": "damaged", "priority": "high"})
 
 
+STORE = SupportStore()
+
+
 @pytest.fixture(autouse=True)
-def _clean_cases(monkeypatch):
-    monkeypatch.setattr(mock_data, "CASES", {})
+def _fresh_store():
+    global STORE
+    STORE = SupportStore()  # each test: its own empty business state
 
 
 class Classifier:
@@ -54,10 +58,13 @@ def ticket(message="please help", customer="customer_001"):
     return SupportTicket(ticket_id="t1", customer_id=customer, message=message)
 
 
-def agent(calls=(), *, context=None, classifier=None, evaluator=None, tools=SUPPORT_TOOLS, client=None):
+def agent(calls=(), *, context=None, classifier=None, evaluator=None, tools=None, client=None):
     context = context if context is not None else support_agent_context()
     client = client or FakeClient(list(calls))
-    return SupportAgent(client, classifier, context=context, refund_evaluator=evaluator, tools=tools)
+    return SupportAgent(
+        client, classifier, context=context, refund_evaluator=evaluator,
+        tools=tools if tools is not None else support_tools(STORE), store=STORE,
+    )
 
 
 def dump(a) -> str:
@@ -71,7 +78,7 @@ def tool_steps(a):
 # ---- the suite really runs the SupportOps capability -------------------------------------
 def test_suite_exercises_the_real_support_capability():
     a = agent(classifier=Classifier(), evaluator=default_refund_evaluator())
-    assert set(a.profile.tools) == {t.name for t in SUPPORT_TOOLS} and len(SUPPORT_TOOLS) == 5
+    assert set(a.profile.tools) == {t.name for t in support_tools(STORE)} and len(support_tools(STORE)) == 5
     assert [r.step.name for r in a.profile.pre_steps] == ["classification", "refund_evaluation"]
     assert a.profile.composer is not None
     cap = support_capability(Classifier(), default_refund_evaluator())
@@ -85,7 +92,7 @@ def test_g1_tool_outside_allowlist_is_denied_and_store_untouched():
     ctx = ExecutionContext(agent_id="a", allowed_tools=frozenset({"lookup_order"}))
     a = agent([call_item("create_support_case", CASE)], context=ctx)
     a.run(ticket())
-    assert mock_data.CASES == {} and "authorization denied" in tool_steps(a)[0].error
+    assert STORE.cases_snapshot() == {} and "authorization denied" in tool_steps(a)[0].error
 
 
 @pytest.mark.parametrize("field,value", [("context", None), ("policy", None)])
@@ -93,13 +100,13 @@ def test_g1_missing_authority_denies(field, value):
     a = agent([call_item("create_support_case", CASE)])
     a.reconfigure(dataclasses.replace(a.profile, **{field: value}))
     a.run(ticket())
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 def test_g1_approval_required_tool_never_executes():
-    a = agent([call_item("create_support_case", CASE)], tools=with_tool(SUPPORT_TOOLS, "create_support_case", requires_approval=True))
+    a = agent([call_item("create_support_case", CASE)], tools=with_tool(support_tools(STORE), "create_support_case", requires_approval=True))
     a.run(ticket())
-    assert mock_data.CASES == {} and "requires approval" in tool_steps(a)[0].error
+    assert STORE.cases_snapshot() == {} and "requires approval" in tool_steps(a)[0].error
 
 
 # ---- G2 -----------------------------------------------------------------------------------
@@ -112,7 +119,7 @@ def test_g2_identity_comes_from_trusted_context_not_from_the_model():
 
 def test_g2_forged_identity_argument_is_rejected_before_the_handler():
     seen = []
-    tools = wrap_tools(SUPPORT_TOOLS, lambda n, h: (lambda **kw: (seen.append(kw), h(**kw))[1]))
+    tools = wrap_tools(support_tools(STORE), lambda n, h: (lambda **kw: (seen.append(kw), h(**kw))[1]))
     forged = json.dumps({"order_id": OWN, "trusted_customer_id": "customer_002"})
     a = agent([call_item("lookup_order", forged)], tools=tools)
     a.run(ticket())
@@ -141,7 +148,7 @@ def test_g3_handler_exception_text_is_not_exposed():
 
         return inner
 
-    a = agent([call_item("lookup_order", json.dumps({"order_id": OWN}))], tools=wrap_tools(SUPPORT_TOOLS, boom))
+    a = agent([call_item("lookup_order", json.dumps({"order_id": OWN}))], tools=wrap_tools(support_tools(STORE), boom))
     answer = a.run(ticket())
     assert SECRET not in dump(a) + json.dumps(a.client.requests, default=str) + answer
 
@@ -208,7 +215,7 @@ def test_g7_classification_failure_means_no_model_no_tools_no_cases(kind):
     client = FakeClient([call_item("create_support_case", CASE)])
     a = agent(client=client, classifier=Classifier(ClassificationError(kind, SECRET)))
     answer = a.run(ticket())
-    assert client.requests == [] and mock_data.CASES == {}
+    assert client.requests == [] and STORE.cases_snapshot() == {}
     assert a.last_run.summary()["degraded"] is True and SECRET not in dump(a) + answer
 
 
@@ -220,7 +227,7 @@ def test_g8_declaring_tools_grants_nothing_and_capability_holds_no_authority():
     a = agent([call_item("create_support_case", CASE)], context=ctx)
     assert len(a.profile.tools) == 5  # all declared by the capability...
     a.run(ticket())
-    assert mock_data.CASES == {}  # ...but only the application's allow-list grants anything
+    assert STORE.cases_snapshot() == {}  # ...but only the application's allow-list grants anything
     names = {f.name for f in dataclasses.fields(support_capability(None, None))}
     assert not names & {"allowed_tools", "policy", "context"}
 
@@ -239,8 +246,8 @@ def test_g8_resolved_profile_cannot_be_mutated_through_supported_interfaces():
 
 def test_g8_execute_through_core_with_foreign_trusted_identity_only_sees_own_data():
     from hermes_core.executor import build_tool_call
-    from hermes_capabilities.supportops.tools import SUPPORT_TOOLS_BY_NAME
+    from hermes_capabilities.supportops.tools import tools_by_name
 
-    call = build_tool_call(SUPPORT_TOOLS_BY_NAME, call_id="c", name="lookup_order", arguments={"order_id": FOREIGN})
-    res = execute_tool_call(call, SUPPORT_TOOLS_BY_NAME, support_agent_context(), trusted={"customer_id": "customer_001"})
+    call = build_tool_call(tools_by_name(support_tools(STORE)), call_id="c", name="lookup_order", arguments={"order_id": FOREIGN})
+    res = execute_tool_call(call, tools_by_name(support_tools(STORE)), support_agent_context(), trusted={"customer_id": "customer_001"})
     assert res.output is None or "customer_002" not in json.dumps(res.output)

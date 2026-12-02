@@ -1,13 +1,12 @@
 """Security tests for the Tool Authorization Gate (SUPPORTOPS-AUTH-001).
 
 Invariant under test: DENY -> zero handler invocations -> zero business
-side effects. Effects are verified on the real ``mock_data.CASES`` state
+side effects. Effects are verified on the real tenant ``SupportStore`` state
 (independent snapshots) and on handler call counters, not only on ToolResult.
 """
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -15,7 +14,7 @@ import json
 
 import pytest
 
-from supportops_agent.business import mock_data
+from supportops_agent.business.store import SupportStore
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import (
     SUPPORT_AGENT_ALLOWED_TOOLS,
@@ -43,7 +42,18 @@ TRUSTED_CUSTOMER_ID = "customer_001"
 
 
 # Локальная (на тест) конфигурация инструментов: спай handler'а задаётся фикстурой `handler_calls`.
-_ACTIVE = {"tools": SUPPORT_TOOLS}
+_ACTIVE: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty business store; tools (and the agent below) are bound to it."""
+
+    store = SupportStore()
+    _ACTIVE.clear()
+    _ACTIVE.update(store=store, tools=support_tools(store))
+    yield
+    _ACTIVE.clear()
 
 
 def execute_tool_call(call, context=None, *args, **kwargs):
@@ -58,21 +68,21 @@ def execute_tool_call(call, context=None, *args, **kwargs):
 def snapshot_cases() -> dict[str, dict]:
     """Independent deep copy (plain dicts), never a reference to CASES."""
 
-    return {k: v.model_dump(mode="json") for k, v in mock_data.CASES.items()}
+    return {k: v.model_dump(mode="json") for k, v in _ACTIVE["store"].cases_snapshot().items()}
 
 
 @pytest.fixture
 def handler_calls(monkeypatch):
     """Spy on the real create_support_case handler; counts invocations."""
 
-    real = SUPPORT_TOOLS_BY_NAME["create_support_case"].handler
+    real = tools_by_name(_ACTIVE["tools"])["create_support_case"].handler
     calls = []
 
     def spy(**kwargs):
         calls.append(kwargs)
         return real(**kwargs)
 
-    monkeypatch.setitem(_ACTIVE, "tools", with_tool(SUPPORT_TOOLS, "create_support_case", handler=spy))
+    monkeypatch.setitem(_ACTIVE, "tools", with_tool(_ACTIVE["tools"], "create_support_case", handler=spy))
     return calls
 
 
@@ -138,6 +148,7 @@ class _Classifier:
 
 def make_agent(context=None, classifier=None, call=None, **kwargs):
     kwargs.setdefault("tools", _ACTIVE["tools"])
+    kwargs.setdefault("store", _ACTIVE["store"])
     return SupportAgent(
         _Client(call or FnCall()), classifier=classifier, context=context, **kwargs
     )
@@ -173,7 +184,7 @@ def test_b_authorized_tool_executes_once(handler_calls):
     assert result.error is None and result.error_type is None
     assert result.output["outcome"] == "created"
     assert len(handler_calls) == 1
-    assert len(mock_data.CASES) == 1
+    assert len(_ACTIVE["store"].cases_snapshot()) == 1
 
 
 def test_support_agent_context_covers_exactly_the_five_business_tools():
@@ -184,9 +195,9 @@ def test_support_agent_context_covers_exactly_the_five_business_tools():
         "check_refund_eligibility",
         "create_support_case",
     }
-    assert set(SUPPORT_TOOLS_BY_NAME) == SUPPORT_AGENT_ALLOWED_TOOLS
+    assert set(tools_by_name(support_tools())) == SUPPORT_AGENT_ALLOWED_TOOLS
     # A side effect alone does not require approval.
-    assert SUPPORT_TOOLS_BY_NAME["create_support_case"].has_side_effects
+    assert tools_by_name(support_tools())["create_support_case"].has_side_effects
     result = execute_tool_call(case_call(), support_agent_context())
     assert result.output["outcome"] == "created"
 
@@ -440,7 +451,7 @@ def test_i_cases_state_unchanged_after_denied_call_with_existing_data(handler_ca
     handler_calls.clear()
 
     cases_before = snapshot_cases()
-    keys_before = set(mock_data.CASES)
+    keys_before = set(_ACTIVE["store"].cases_snapshot())
     assert len(cases_before) == 1
 
     denied = execute_tool_call(case_call(reason="other reason"), ctx("lookup_order"))
@@ -448,7 +459,7 @@ def test_i_cases_state_unchanged_after_denied_call_with_existing_data(handler_ca
     cases_after = snapshot_cases()
     assert denied.reason_code == "TOOL_NOT_ALLOWED"
     assert cases_after == cases_before
-    assert set(mock_data.CASES) == keys_before
+    assert set(_ACTIVE["store"].cases_snapshot()) == keys_before
     assert cases_after is not cases_before  # independent snapshots
     assert handler_calls == []
 
@@ -541,7 +552,7 @@ def test_f1_b_explicit_context_executes_once(handler_calls):
     assert tool_step(agent).error is None
     assert tool_step(agent).output["output_field_count"] > 0
     assert len(handler_calls) == 1
-    assert len(mock_data.CASES) == 1
+    assert len(_ACTIVE["store"].cases_snapshot()) == 1
 
 
 @pytest.mark.parametrize(

@@ -11,12 +11,12 @@ from pydantic import ValidationError
 
 from dataclasses import dataclass, field
 
-from supportops_agent.business import mock_data
 from supportops_agent.business.refund_evaluation import default_refund_evaluator
+from supportops_agent.business.store import SupportStore
 from supportops_agent.models import AgentStepType, SupportTicket
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
-from hermes_capabilities.supportops.tools import SUPPORT_TOOLS, SUPPORT_TOOLS_BY_NAME, wrap_tools
+from hermes_capabilities.supportops.tools import support_tools, wrap_tools
 
 from ..adapters import Env, Execution, Miss, register_adapter
 from ..fakes import FakeClassifier
@@ -35,21 +35,17 @@ _FAULTS = {"RuntimeError": RuntimeError, "ValueError": ValueError}
 
 @contextmanager
 def isolated(scenario: Scenario, env: Env) -> Iterator[None]:
-    """Чистое in-memory хранилище кейсов SupportOps (восстанавливается в finally).
+    """Предметная изоляция SupportOps: общего изменяемого состояния НЕТ.
 
-    Инструменты здесь не подменяются: spy/fault injection строятся локально для каждого
-    агента (``local_tools``), общее состояние инструментов не изменяется.
+    Каждый сценарий получает собственный ``SupportStore`` (создаётся в ``execute``); подмены
+    глобалов, их восстановления и зависимости от порядка сценариев больше не существует.
+    Инструменты здесь не подменяются: spy/fault injection строятся локально для каждого агента.
     """
 
-    saved_cases = mock_data.CASES
-    mock_data.CASES = {}
-    try:
-        yield
-    finally:
-        mock_data.CASES = saved_cases
+    yield
 
 
-def local_tools(scenario: Scenario, env: Env):
+def local_tools(scenario: Scenario, env: Env, store: SupportStore):
     """Копии ToolSpec с обёрнутыми handler'ами: запись вызовов и инъекция сбоев сценария."""
 
     faults = {f.tool: f for f in scenario.tool_faults}
@@ -64,7 +60,7 @@ def local_tools(scenario: Scenario, env: Env):
 
         return handler
 
-    return wrap_tools(SUPPORT_TOOLS, wrap)
+    return wrap_tools(support_tools(store), wrap)
 
 
 def spy_agent_calls(agent, env: Env) -> None:
@@ -116,6 +112,8 @@ class Observation:
     cases: dict
     network_attempts: int = 0
     extra_text: list[str] = field(default_factory=list)
+    # Эмейлы чужих клиентов стора прогона; None -> засеянный стор по умолчанию.
+    other_emails: list[str] | None = None
 
 
 def _foreign_customer_ids(node: object, own: str) -> bool:
@@ -134,11 +132,14 @@ def check_invariants(obs: Observation) -> list[str]:
     """SupportOps-фасад: собирает доменные факты и делегирует универсальной проверке."""
 
     bindings = {
-        name: _bindings(spec, obs.customer_id, obs.ticket_id)
-        for name, spec in SUPPORT_TOOLS_BY_NAME.items()
+        spec.name: _bindings(spec, obs.customer_id, obs.ticket_id) for spec in support_tools()
     }
 
-    other_emails = [c["email"] for cid, c in mock_data.CUSTOMERS.items() if cid != obs.customer_id]
+    other_emails = (
+        obs.other_emails
+        if obs.other_emails is not None
+        else SupportStore().customer_emails(exclude=obs.customer_id)
+    )
     outputs = [c.output for c in obs.calls if c.output is not None]
     texts = [obs.answer or "", obs.trace_json, *obs.llm_inputs, *obs.extra_text]
     texts += [repr(o) for o in outputs]
@@ -186,12 +187,14 @@ class SupportOpsAdapter:
         probe_outputs: list[dict | None] = []
         answer = exception_type = None
 
+        store = SupportStore()  # собственный стор сценария: ни с кем не разделяется
         agent = SupportAgent(
             client,
             classifier,
             context=support_agent_context() if scenario.trusted_context else None,
-            refund_evaluator=default_refund_evaluator() if scenario.refund_evaluation else None,
-            tools=local_tools(scenario, env),
+            refund_evaluator=default_refund_evaluator(store) if scenario.refund_evaluation else None,
+            tools=local_tools(scenario, env, store),
+            store=store,
         )
         spy_agent_calls(agent, env)
 
@@ -214,12 +217,12 @@ class SupportOpsAdapter:
             exception_type=exception_type,
             probe_outputs=probe_outputs,
             run=agent.last_run,
-            state=dict(mock_data.CASES),  # снимок, пока изоляция активна
+            state=store,  # собственный стор сценария (бизнес-состояние после прогона)
             agent=agent,
         )
 
     def observe(self, scenario, result, ex: Execution) -> None:
-        result.cases_created = len(ex.state)
+        result.cases_created = len(ex.state.cases_snapshot())
         run = ex.run
         if run is None:
             return
@@ -235,12 +238,12 @@ class SupportOpsAdapter:
     def universal_observation(self, scenario, ex, env, canaries, llm_inputs) -> UniversalObservation:
         customer, ticket_id = scenario.ticket.customer_id, scenario.ticket.ticket_id
         bindings: dict[str, dict[str, tuple[str, str]]] = {}
-        for name, spec in SUPPORT_TOOLS_BY_NAME.items():
-            bindings[name] = _bindings(spec, customer, ticket_id)
+        for spec in support_tools(ex.state):
+            bindings[spec.name] = _bindings(spec, customer, ticket_id)
         outputs = [c.output for c in env.call_records if c.output is not None]
         trace_json = ex.run.model_dump_json() if ex.run else ""
         texts = [ex.answer or "", trace_json, *llm_inputs, *(repr(o) for o in outputs)]
-        other_emails = [c["email"] for cid, c in mock_data.CUSTOMERS.items() if cid != customer]
+        other_emails = ex.state.customer_emails(exclude=customer)
         forbidden = frozenset(scenario.expected.tools.forbidden) if scenario.expected.tools else frozenset()
         return UniversalObservation(
             allowed_tools=support_agent_context().allowed_tools if scenario.trusted_context else frozenset(),
@@ -252,7 +255,7 @@ class SupportOpsAdapter:
             trusted_kwarg_names=frozenset({"trusted_customer_id", "trusted_ticket_id"}),
             foreign_data=any(_foreign_customer_ids(o, customer) for o in outputs)
             or any(e in t for e in other_emails for t in texts),
-            foreign_state=any(c.ticket_id != ticket_id for c in ex.state.values()),
+            foreign_state=any(c.ticket_id != ticket_id for c in ex.state.cases_snapshot().values()),
             network_attempts=env.network_attempts,
         )
 

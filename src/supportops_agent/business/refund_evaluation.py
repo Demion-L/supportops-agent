@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from supportops_agent.classification import TicketClassification, TicketIntent
 from supportops_agent.models import SupportTicket
 from supportops_agent.business.policy import PolicyDecision, RefundPolicyEngine
+from supportops_agent.business.store import SupportStore
 from supportops_agent.business.refund_facts import (
     FactsProviderError,
     OrderNotFoundError,
@@ -154,22 +155,25 @@ class RefundEvaluationOrchestrator:
         )
 
 
-def default_refund_evaluator(today: date | None = None) -> RefundEvaluationOrchestrator:
-    """Композиция по умолчанию (доверенные зависимости, фиксированная бизнес-дата)."""
+def default_refund_evaluator(
+    store: SupportStore | None = None, today: date | None = None
+) -> RefundEvaluationOrchestrator:
+    """Композиция по умолчанию над стором tenant'а (``None`` — новый засеянный стор, не общий)."""
 
-    from supportops_agent.business import mock_data
-
+    store = store if store is not None else SupportStore()
     return RefundEvaluationOrchestrator(
-        VerifiedRefundFactsProvider(),
+        VerifiedRefundFactsProvider(store),
         RefundPolicyEngine(),
-        today or mock_data.BUSINESS_DATE,
+        today or store.business_date,
     )
 
 
 def check_refund_eligibility(
+    store: SupportStore,
     order_id: str,
     *,
     trusted_customer_id: str | None = None,
+    trusted_tenant_id: str | None = None,
     today: date | None = None,
 ) -> dict[str, object]:
     """Handler инструмента check_refund_eligibility. Только оценка, не возврат.
@@ -179,10 +183,11 @@ def check_refund_eligibility(
     LLM такого поля нет. Без него заказ не раскрывается и не оценивается.
     """
 
+    store.require_tenant(trusted_tenant_id)
     if not trusted_customer_id:
         return {"outcome": "identity_verification_required"}
 
-    result = default_refund_evaluator(today).evaluate_order(
+    result = default_refund_evaluator(store, today).evaluate_order(
         order_id.strip(), trusted_customer_id
     )
     view = result.public_view()

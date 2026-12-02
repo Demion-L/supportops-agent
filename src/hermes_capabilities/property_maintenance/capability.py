@@ -6,6 +6,7 @@ root), а не capability и не LLM.
 """
 
 from __future__ import annotations
+from types import MappingProxyType
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -94,15 +95,26 @@ class UrgencyTriageStep:
         )
 
 
-_TRUSTED_UNIT = {"trusted_resident_id": "resident_id", "trusted_unit_id": "unit_id"}
+_TRUSTED_UNIT = MappingProxyType({"trusted_resident_id": "resident_id", "trusted_unit_id": "unit_id"})
 
 
-def build_capability(store: PropertyStore, wrap: HandlerWrapper | None = None) -> Capability:
-    """``wrap`` — точка для harness (шпион/инъекция сбоев) без изменения ядра."""
+_TENANT_PARAM = MappingProxyType({"trusted_tenant_id": "tenant_id"})  # зарезервированный ключ; задаёт только композер
+
+
+def build_capability(
+    store: PropertyStore, wrap: HandlerWrapper | None = None, *, tenant_bound: bool = False
+) -> Capability:
+    """``wrap`` — точка для harness (шпион/инъекция сбоев) без изменения ядра.
+
+    ``tenant_bound`` — инструменты объявляют ``trusted_params`` на ключ ``tenant_id``; допустимо
+    только если профиль объявляет этот trusted-ключ (tenant composer)."""
+
+    tenant = _TENANT_PARAM if tenant_bound else {}
 
     w = wrap or (lambda _name, handler: handler)
 
     def spec(name, description, args, handler, **kw) -> ToolSpec:
+        kw["trusted_params"] = {**kw.get("trusted_params", {}), **tenant}
         return ToolSpec(name, description, args, w(name, partial(handler, store)), **kw)
 
     return Capability(

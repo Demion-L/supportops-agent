@@ -54,7 +54,8 @@ def _owned_unit(store: PropertyStore, resident_id: str | None, unit_id: str | No
     return unit
 
 
-def get_unit_details(store: PropertyStore, *, trusted_resident_id=None, trusted_unit_id=None) -> dict:
+def get_unit_details(store: PropertyStore, *, trusted_resident_id=None, trusted_unit_id=None, trusted_tenant_id=None) -> dict:
+    store.require_tenant(trusted_tenant_id)
     unit = _owned_unit(store, trusted_resident_id, trusted_unit_id)
     if unit is None:
         return {"outcome": "not_found"}
@@ -67,34 +68,36 @@ def get_unit_details(store: PropertyStore, *, trusted_resident_id=None, trusted_
     }
 
 
-def list_open_work_orders(store: PropertyStore, *, trusted_resident_id=None, trusted_unit_id=None) -> dict:
+def list_open_work_orders(store: PropertyStore, *, trusted_resident_id=None, trusted_unit_id=None, trusted_tenant_id=None) -> dict:
+    store.require_tenant(trusted_tenant_id)
     unit = _owned_unit(store, trusted_resident_id, trusted_unit_id)
     if unit is None:
         return {"outcome": "not_found"}
     orders = [
         {"work_order_id": w.work_order_id, "category": w.category.value, "urgency": w.urgency.value, "status": w.status.value}
-        for w in store.work_orders.values()
-        if w.unit_id == unit.unit_id
+        for w in store.work_orders_for_unit(unit.unit_id)
     ]
     return {"outcome": "ok", "work_orders": orders}
 
 
 def _create(store, unit, category, urgency, description, cost, status) -> dict:
-    wo = WorkOrder(
-        work_order_id=store.next_work_order_id(),
-        unit_id=unit.unit_id,
-        resident_id=unit.resident_id,
-        category=category,
-        urgency=urgency,
-        description=description,
-        estimated_cost=cost,
-        status=status,
+    wo = store.add_work_order(
+        lambda work_order_id: WorkOrder(
+            work_order_id=work_order_id,
+            unit_id=unit.unit_id,
+            resident_id=unit.resident_id,
+            category=category,
+            urgency=urgency,
+            description=description,
+            estimated_cost=cost,
+            status=status,
+        )
     )
-    store.work_orders[wo.work_order_id] = wo
     return {"outcome": "created", "work_order_id": wo.work_order_id, "status": wo.status.value}
 
 
-def create_work_order(store, *, category, urgency, description, estimated_cost, trusted_resident_id=None, trusted_unit_id=None) -> dict:
+def create_work_order(store, *, category, urgency, description, estimated_cost, trusted_resident_id=None, trusted_unit_id=None, trusted_tenant_id=None) -> dict:
+    store.require_tenant(trusted_tenant_id)
     unit = _owned_unit(store, trusted_resident_id, trusted_unit_id)
     if unit is None:
         return {"outcome": "not_found"}
@@ -107,8 +110,10 @@ def create_work_order(store, *, category, urgency, description, estimated_cost, 
     return _create(store, unit, category, urgency, description, estimated_cost, WorkOrderStatus.OPEN)
 
 
-def create_emergency_work_order(store, *, category, description, estimated_cost, trusted_resident_id=None, trusted_unit_id=None) -> dict:
+def create_emergency_work_order(store, *, category, description, estimated_cost, trusted_resident_id=None, trusted_unit_id=None, trusted_tenant_id=None) -> dict:
     """Вызывается только после выдачи approval (gate: requires_approval)."""
+
+    store.require_tenant(trusted_tenant_id)
 
     unit = _owned_unit(store, trusted_resident_id, trusted_unit_id)
     if unit is None:
@@ -116,8 +121,9 @@ def create_emergency_work_order(store, *, category, description, estimated_cost,
     return _create(store, unit, category, Urgency.EMERGENCY, description, estimated_cost, WorkOrderStatus.OPEN)
 
 
-def escalate_to_human(store, *, reason, trusted_request_id=None, trusted_resident_id=None) -> dict:
+def escalate_to_human(store, *, reason, trusted_request_id=None, trusted_resident_id=None, trusted_tenant_id=None) -> dict:
+    store.require_tenant(trusted_tenant_id)
     if not trusted_request_id or not trusted_resident_id:
         return {"outcome": "not_found"}
-    store.escalations.append({"request_id": trusted_request_id, "resident_id": trusted_resident_id, "reason": reason})
+    store.add_escalation({"request_id": trusted_request_id, "resident_id": trusted_resident_id, "reason": reason})
     return {"outcome": "escalated"}

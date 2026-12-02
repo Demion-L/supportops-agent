@@ -1,6 +1,5 @@
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -20,6 +19,25 @@ from supportops_agent.classification import (
     TicketIntent,
 )
 from supportops_agent.models import AgentRunStatus, AgentStepType, SupportTicket
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 
 def make_classification(intents, primary=None, *, order_id=None,
@@ -202,7 +220,7 @@ def test_agent_records_classification_step_first_and_enriches_context():
         ["refund_request"], exception=True, reason="hospitalization"
     )
     client = FakeClient()
-    agent = SupportAgent(client, classifier=StubClassifier(cls))
+    agent = _new_agent(client, classifier=StubClassifier(cls))
 
     assert agent.run(ticket("Can I return it? I was hospitalized.")) == "done"
 
@@ -227,7 +245,7 @@ def test_agent_records_classification_step_first_and_enriches_context():
 def test_agent_classification_failure_is_traced_and_run_fails_closed():
     # M03 (K1): ожидаемая ошибка классификации больше не продолжает прогон.
     client = FakeClient()
-    agent = SupportAgent(client, classifier=StubClassifier(exc=ClassificationError(
+    agent = _new_agent(client, classifier=StubClassifier(exc=ClassificationError(
         "api_error", "down")))
 
     assert agent.run(ticket("hello")) == CLASSIFICATION_FAILURE_RESPONSE
@@ -247,7 +265,7 @@ def test_agent_classification_failure_is_traced_and_run_fails_closed():
 
 def test_agent_without_classifier_is_unchanged():
     client = FakeClient()
-    agent = SupportAgent(client)
+    agent = _new_agent(client)
     agent.run(ticket("hi"))
     assert [s.step_type for s in agent.last_run.steps] == [
         AgentStepType.LLM_CALL, AgentStepType.FINAL
@@ -269,7 +287,7 @@ def test_classifier_does_not_execute_business_tools(monkeypatch):
 
 def test_unexpected_classifier_error_fails_run_with_diagnostics():
     client = FakeClient()
-    agent = SupportAgent(client, classifier=StubClassifier(exc=KeyError("bug")))
+    agent = _new_agent(client, classifier=StubClassifier(exc=KeyError("bug")))
 
     with pytest.raises(KeyError):
         agent.run(ticket("secret text"))
@@ -294,7 +312,7 @@ def test_unexpected_classifier_error_fails_run_with_diagnostics():
 @pytest.mark.parametrize("kind", ["api_error", "invalid_output"])
 def test_expected_classification_errors_fail_closed_with_controlled_fallback(kind):
     client = FakeClient()
-    agent = SupportAgent(
+    agent = _new_agent(
         client, classifier=StubClassifier(exc=ClassificationError(kind, "x"))
     )
     assert agent.run(ticket("hi")) == CLASSIFICATION_FAILURE_RESPONSE
@@ -333,7 +351,7 @@ class ScriptedResponses(FakeResponses):
 def make_agent(call, classifier, context=None):
     client = FakeClient()
     client.responses = ScriptedResponses(call)
-    return SupportAgent(client, classifier=classifier, context=context), client
+    return _new_agent(client, classifier=classifier, context=context), client
 
 
 FAILING = lambda: StubClassifier(exc=ClassificationError("api_error", "down"))  # noqa: E731
@@ -350,7 +368,7 @@ def test_tool_availability_does_not_depend_on_classification(name):
                                CLASSIFIERS[name]())
     agent.run(ticket())
     tools = client.responses.create_calls[0]["tools"]
-    assert [t["name"] for t in tools] == list(SUPPORT_TOOLS_BY_NAME)
+    assert [t["name"] for t in tools] == list(tools_by_name(support_tools(STORE)))
 
 
 @pytest.mark.parametrize("name", CLASSIFIERS)
@@ -387,4 +405,4 @@ def test_authorization_does_not_depend_on_classification():
             context=support_agent_context(),
         )
         agent.run(ticket())
-        assert len(mock_data.CASES) == 1, name
+        assert len(STORE.cases_snapshot()) == 1, name

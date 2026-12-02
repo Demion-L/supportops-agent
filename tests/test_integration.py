@@ -1,6 +1,5 @@
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -214,7 +213,7 @@ def test_tool_outage_is_surfaced_to_customer_without_crashing_the_run(monkeypatc
     def failing_lookup_order(order_id: str, *, trusted_customer_id=None):
         raise RuntimeError("database connection failed")
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=failing_lookup_order)
+    _tools = with_tool(support_tools(), "lookup_order", handler=failing_lookup_order)
     client = ScriptedOpenAI(
         [
             FakeResponse(

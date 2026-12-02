@@ -65,7 +65,7 @@ def _ticket(tid, cust):
 
 def _agent(**kw):
     classifier = kw.pop("classifier", None)
-    return SupportAgent(_Client(**kw), classifier, context=support_agent_context())
+    return _new_agent(_Client(**kw), classifier, context=support_agent_context())
 
 
 # SR1-T1
@@ -73,7 +73,7 @@ def test_sr1_t1_before_first_run_no_case_created():
     agent = _agent()
     result = agent.execute_function_call(_Call())
     assert result.output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # SR1-T2
@@ -81,25 +81,25 @@ def test_sr1_t2_after_completed_run_stale_context_cannot_create_case():
     agent = _agent()
     agent.run(_ticket("ticket_A", "customer_001"))
     assert agent.last_run.status == AgentRunStatus.COMPLETED
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
     result = agent.execute_function_call(_Call())
 
     assert result.output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 def test_sr1_t2_after_completed_run_existing_case_not_returned():
     # Legit run creates a case; a post-run call must not read it back either.
     agent = _agent(first_call=_Call("legit"))
     agent.run(_ticket("ticket_A", "customer_001"))
-    assert len(mock_data.CASES) == 1
-    before = {k: v.model_dump() for k, v in mock_data.CASES.items()}
+    assert len(STORE.cases_snapshot()) == 1
+    before = {k: v.model_dump() for k, v in STORE.cases_snapshot().items()}
 
     result = agent.execute_function_call(_Call("legit"))
 
     assert result.output == IDENTITY
-    assert {k: v.model_dump() for k, v in mock_data.CASES.items()} == before
+    assert {k: v.model_dump() for k, v in STORE.cases_snapshot().items()} == before
 
 
 # SR1-T3
@@ -108,12 +108,12 @@ def test_sr1_t3_after_failed_run_context_not_reusable():
     with pytest.raises(RuntimeError):
         agent.run(_ticket("ticket_A", "customer_001"))
     assert agent.last_run.status == AgentRunStatus.FAILED
-    created = dict(mock_data.CASES)
+    created = dict(STORE.cases_snapshot())
 
     result = agent.execute_function_call(_Call("after-fail"))
 
     assert result.output == IDENTITY
-    assert mock_data.CASES == created
+    assert STORE.cases_snapshot() == created
 
 
 # SR1-T4
@@ -124,17 +124,17 @@ def test_sr1_t4_after_degraded_run_context_not_reusable():
     result = agent.execute_function_call(_Call())
 
     assert result.output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 def test_sr1_t4_degraded_run_after_good_run_clears_previous_context():
-    good = SupportAgent(_Client(), None, context=support_agent_context())
+    good = _new_agent(_Client(), None, context=support_agent_context())
     good.run(_ticket("ticket_A", "customer_001"))
     good.classifier = _FailingClassifier()
     good.run(_ticket("ticket_B", "customer_002"))
 
     assert good.execute_function_call(_Call()).output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # SR1-T5
@@ -146,7 +146,7 @@ def test_sr1_t5_sequential_runs_no_context_authorizes_standalone_call():
     result = agent.execute_function_call(_Call())
 
     assert result.output == IDENTITY
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 def test_sr1_execute_function_calls_after_run_creates_no_case():
@@ -156,14 +156,14 @@ def test_sr1_execute_function_calls_after_run_creates_no_case():
     outputs = agent.execute_function_calls([_Call()])
 
     assert outputs[0]["output"] == str(IDENTITY)
-    assert mock_data.CASES == {}
+    assert STORE.cases_snapshot() == {}
 
 
 # Positive control: inside a run the trusted context still works.
 def test_sr1_active_run_still_binds_trusted_ticket():
     agent = _agent(first_call=_Call("legit"))
     agent.run(_ticket("ticket_A", "customer_001"))
-    assert [c.ticket_id for c in mock_data.CASES.values()] == ["ticket_A"]
+    assert [c.ticket_id for c in STORE.cases_snapshot().values()] == ["ticket_A"]
     step = next(s for s in agent.last_run.steps if s.step_type == AgentStepType.TOOL_EXECUTION)
     assert step.error is None and "outcome" not in step.output
 
@@ -177,37 +177,56 @@ def test_sr1_state_retained_for_diagnostics_after_run():
 
 # ---- SR-2: normalization consistency / collision invariants -----------------
 
-from supportops_agent.business import support_tools  # noqa: E402
+from supportops_agent.business.support_tools import create_support_case  # noqa: E402
 from supportops_agent.models import SupportCase  # noqa: E402
+from supportops_agent.business.store import SupportStore
+from hermes_capabilities.supportops.agent import SupportAgent
+
+
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    """Each test owns an empty tenant business store (no shared global state)."""
+
+    global STORE
+    STORE = SupportStore()
+
+
+def _new_agent(*args, **kwargs):
+    kwargs.setdefault("store", STORE)
+    return SupportAgent(*args, **kwargs)
+
 
 
 @pytest.mark.parametrize("variant", ["ticket_A", " ticket_A ", "ticket_A ", "\tticket_A\n"])
 def test_sr2_equivalent_ticket_ids_share_one_normalized_case(variant):
-    first = support_tools.create_support_case(
-        "r", "high", trusted_ticket_id="ticket_A", trusted_customer_id="customer_001"
+    first = create_support_case(
+        STORE, "r", "high", trusted_ticket_id="ticket_A", trusted_customer_id="customer_001"
     )
-    again = support_tools.create_support_case(
-        "r", "low", trusted_ticket_id=variant, trusted_customer_id="customer_001"
+    again = create_support_case(
+        STORE, "r", "low", trusted_ticket_id=variant, trusted_customer_id="customer_001"
     )
     assert first["outcome"] == "created"
     assert again["outcome"] == "already_exists"
     assert again["case"] == first["case"]  # priority not changed by retry
-    assert len(mock_data.CASES) == 1
-    assert {c.ticket_id for c in mock_data.CASES.values()} == {"ticket_A"}
+    assert len(STORE.cases_snapshot()) == 1
+    assert {c.ticket_id for c in STORE.cases_snapshot().values()} == {"ticket_A"}
 
 
 def test_sr2_collision_with_foreign_ticket_leaks_nothing_and_overwrites_nothing():
-    cid = support_tools._case_id("ticket_A", "r")
+    cid = STORE.case_id("ticket_A", "r")
     foreign = SupportCase(case_id=cid, ticket_id="ticket_B", reason="SECRET", priority="low")
-    mock_data.CASES[cid] = foreign
+    STORE._cases[cid] = foreign
     before = foreign.model_dump()
 
     for variant in ("ticket_A", " ticket_A "):
-        res = support_tools.create_support_case(
-            "r", "high", trusted_ticket_id=variant, trusted_customer_id="customer_001"
+        res = create_support_case(
+            STORE, "r", "high", trusted_ticket_id=variant, trusted_customer_id="customer_001"
         )
         assert res == {"outcome": "ticket_context_required"}
         assert "SECRET" not in json.dumps(res)
 
-    assert mock_data.CASES[cid].model_dump() == before
-    assert len(mock_data.CASES) == 1
+    assert STORE.cases_snapshot()[cid].model_dump() == before
+    assert len(STORE.cases_snapshot()) == 1

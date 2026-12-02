@@ -1,9 +1,12 @@
-"""Deterministic tools available to SupportOps Agent."""
+"""Deterministic tools available to SupportOps Agent.
 
-import hashlib
+Every business function takes the tenant's ``SupportStore`` EXPLICITLY as its first argument
+(E2P03-05); the tool factory binds it with ``functools.partial``. The ``*_for_tool`` / handler
+variants accept an optional ``trusted_tenant_id`` (declared as ``trusted_params`` only in
+tenant-bound tool sets): the store refuses a tenant that is not its own before any read or write.
+"""
 
-from supportops_agent.business import mock_data
-from supportops_agent.business.mock_data import CUSTOMERS, ORDERS
+from supportops_agent.business.store import SupportStore
 from supportops_agent.models import (
     CasePriority,
     OrderRecord,
@@ -40,7 +43,7 @@ def _normalize_identity(trusted_customer_id: object) -> str | None:
     return trusted_customer_id.strip() or None
 
 
-def get_owned_order(order_id: str, trusted_customer_id: str | None) -> OrderRecord | None:
+def get_owned_order(store: SupportStore, order_id: str, trusted_customer_id: str | None) -> OrderRecord | None:
     """Заказ, принадлежащий доверенному клиенту, иначе None.
 
     Единая точка object-level проверки (SEC-003 / M02). None возвращается без
@@ -52,25 +55,30 @@ def get_owned_order(order_id: str, trusted_customer_id: str | None) -> OrderReco
     if identity is None:
         return None
 
-    order = lookup_order(order_id)
+    order = lookup_order(store, order_id)
     if order is None or order.customer_id != identity:
         return None
     return order
 
 
 def lookup_order_for_tool(
-    order_id: str, *, trusted_customer_id: str | None = None
+    store: SupportStore,
+    order_id: str,
+    *,
+    trusted_customer_id: str | None = None,
+    trusted_tenant_id: str | None = None,
 ) -> dict[str, object] | None:
     """Handler инструмента lookup_order: ownership, затем явная сериализация."""
 
+    store.require_tenant(trusted_tenant_id)
     if _normalize_identity(trusted_customer_id) is None:
         return _identity_required()
 
-    order = get_owned_order(order_id, trusted_customer_id)
+    order = get_owned_order(store, order_id, trusted_customer_id)
     return None if order is None else serialize_order_for_tool(order)
 
 
-def lookup_order(order_id: str) -> OrderRecord | None:
+def lookup_order(store: SupportStore, order_id: str) -> OrderRecord | None:
     """Return an order by ID, or None when the order does not exist."""
 
     normalized_order_id = order_id.strip()
@@ -78,10 +86,15 @@ def lookup_order(order_id: str) -> OrderRecord | None:
     if not normalized_order_id:
         raise ValueError("order_id must not be empty")
 
-    return ORDERS.get(normalized_order_id)
+    return store.get_order(normalized_order_id)
+
 
 def lookup_customer(
-    customer_id: str, *, trusted_customer_id: str | None = None
+    store: SupportStore,
+    customer_id: str,
+    *,
+    trusted_customer_id: str | None = None,
+    trusted_tenant_id: str | None = None,
 ) -> dict[str, object] | None:
     """Return the trusted customer's own profile.
 
@@ -89,6 +102,7 @@ def lookup_customer(
     identity профиль не читается.
     """
 
+    store.require_tenant(trusted_tenant_id)
     identity = _normalize_identity(trusted_customer_id)
     if identity is None:
         return _identity_required()
@@ -101,22 +115,26 @@ def lookup_customer(
     if normalized_customer_id != identity:
         return None
 
-    profile = CUSTOMERS.get(normalized_customer_id)
-    return None if profile is None else dict(profile)
+    return store.get_customer(normalized_customer_id)
 
 
 def get_order_tracking(
-    order_id: str, *, trusted_customer_id: str | None = None
+    store: SupportStore,
+    order_id: str,
+    *,
+    trusted_customer_id: str | None = None,
+    trusted_tenant_id: str | None = None,
 ) -> dict[str, object]:
     """Return shipment tracking for the trusted customer's own order.
 
     Чужой и несуществующий заказ -> order_not_found (неразличимо).
     """
 
+    store.require_tenant(trusted_tenant_id)
     if _normalize_identity(trusted_customer_id) is None:
         return _identity_required()
 
-    order = get_owned_order(order_id, trusted_customer_id)
+    order = get_owned_order(store, order_id, trusted_customer_id)
 
     if order is None:
         return {"outcome": "order_not_found", "order_id": order_id.strip()}
@@ -128,7 +146,7 @@ def get_order_tracking(
             "order_status": order.status,
         }
 
-    tracking = mock_data.TRACKING.get(order.order_id)
+    tracking = store.get_tracking(order.order_id)
 
     if tracking is None:
         return {
@@ -145,13 +163,6 @@ def get_order_tracking(
     }
 
 
-def _case_id(ticket_id: str, reason: str) -> str:
-    """Deterministic ID for the logical request (ticket + normalized reason)."""
-
-    key = f"{ticket_id}\n{' '.join(reason.split()).casefold()}"
-    return "case_" + hashlib.sha256(key.encode()).hexdigest()[:10]
-
-
 def _ticket_context_required() -> dict[str, object]:
     """Фиксированный отказ без доверенного тикета (не зависит от CASES и аргументов)."""
 
@@ -159,20 +170,24 @@ def _ticket_context_required() -> dict[str, object]:
 
 
 def create_support_case(
+    store: SupportStore,
     reason: str,
     priority: CasePriority,
     *,
     trusted_ticket_id: str | None = None,
     trusted_customer_id: str | None = None,
+    trusted_tenant_id: str | None = None,
 ) -> dict[str, object]:
     """Create a support case, or return the existing one for a retried request.
 
     ``trusted_ticket_id`` / ``trusted_customer_id`` come from the application's
-    trusted ticket, never from model arguments. Both are checked before CASES
-    is touched (customer first). A request is the same when the trusted ticket
-    and the normalized reason match; priority is not part of the identity, and
-    a retry never changes it.
+    trusted ticket, never from model arguments. The tenant, customer and ticket are checked
+    before the store is touched (tenant first, then customer). A request is the same when the
+    trusted ticket and the normalized reason match; priority is not part of the identity, and
+    a retry never changes it. Creation is atomic inside the store.
     """
+
+    store.require_tenant(trusted_tenant_id)
 
     if _normalize_identity(trusted_customer_id) is None:
         return _identity_required()
@@ -183,23 +198,18 @@ def create_support_case(
         return _ticket_context_required()
 
     reason = reason.strip()
-    case_id = _case_id(ticket_id, reason)
+    case_id = store.case_id(ticket_id, reason)
 
-    existing = mock_data.CASES.get(case_id)
-
-    if existing is not None:
-        if existing.ticket_id != ticket_id:
-            # Коллизия усечённого хэша: чужой кейс не раскрывается и не меняется.
-            return _ticket_context_required()
-
-        return {"outcome": "already_exists", "case": existing.model_dump(mode="json")}
-
-    case = SupportCase(
-        case_id=case_id,
-        ticket_id=ticket_id,
-        reason=reason,
-        priority=CasePriority(priority),
+    status, case = store.create_case_atomic(
+        case_id,
+        ticket_id,
+        lambda: SupportCase(
+            case_id=case_id, ticket_id=ticket_id, reason=reason, priority=CasePriority(priority)
+        ),
     )
-    mock_data.CASES[case_id] = case
 
-    return {"outcome": "created", "case": case.model_dump(mode="json")}
+    if status == "collision":
+        # Коллизия усечённого хэша: чужой кейс не раскрывается и не меняется.
+        return _ticket_context_required()
+
+    return {"outcome": status, "case": case.model_dump(mode="json")}

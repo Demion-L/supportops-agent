@@ -9,13 +9,15 @@ LLM не источник финансового решения. Если для
 по ключевым словам. Модуль не выдаёт полномочий и не вызывает инструменты.
 """
 
+from types import MappingProxyType
 import json
+from collections.abc import Mapping
 import re
 
 from supportops_agent.business.policy import PolicyDecisionType as D
 from supportops_agent.business.refund_evaluation import RefundEvaluationResult, RefundEvaluationStatus as S
 
-DECISION_STATEMENTS: dict[D, str] = {
+DECISION_STATEMENTS: Mapping[D, str] = MappingProxyType({
     D.ALLOW: (
         "Under our current refund policy, your order meets the refund conditions. "
         "This is an eligibility assessment only; no refund has been issued yet."
@@ -32,13 +34,13 @@ DECISION_STATEMENTS: dict[D, str] = {
         "An automatic decision is not possible for this order and it requires "
         "additional review. This is not a final decision."
     ),
-}
+})
 
 _NO_DECISION = (
     "We could not make a final refund decision automatically. "
     "No refund has been issued."
 )
-STATUS_STATEMENTS: dict[S, str] = {
+STATUS_STATEMENTS: Mapping[S, str] = MappingProxyType({
     S.NEEDS_CLARIFICATION: (
         "To check refund eligibility we need your order number. "
         "No refund decision has been made."
@@ -51,9 +53,12 @@ STATUS_STATEMENTS: dict[S, str] = {
         "We could not find a matching order on your account. "
         "No refund decision has been made."
     ),
-}
-# Чужой и несуществующий заказ неразличимы для клиента.
-STATUS_STATEMENTS[S.OWNERSHIP_NOT_VERIFIED] = STATUS_STATEMENTS[S.ORDER_NOT_FOUND]
+    # Чужой и несуществующий заказ неразличимы для клиента: тот же текст.
+    S.OWNERSHIP_NOT_VERIFIED: (
+        "We could not find a matching order on your account. "
+        "No refund decision has been made."
+    ),
+})
 
 # Любое упоминание темы возврата/исключения/одобрения в тексте LLM -> отбросить.
 _REFUND_TALK = re.compile(

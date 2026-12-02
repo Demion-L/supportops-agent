@@ -5,8 +5,7 @@ SupportTicket, never from model arguments. Checks run before CASES is touched.
 """
 
 from hermes_capabilities.supportops.tools import (  # noqa: E402
-    SUPPORT_TOOLS,
-    SUPPORT_TOOLS_BY_NAME,
+    support_tools,
     tools_by_name,
     with_tool,
 )
@@ -15,8 +14,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from supportops_agent.business import mock_data
-from supportops_agent.business import support_tools
+from supportops_agent.business.store import SupportStore
 from hermes_capabilities.supportops.agent import SupportAgent
 from hermes_capabilities.supportops.authorization import support_agent_context
 from supportops_agent.models import AgentStepType, SupportCase, SupportTicket
@@ -55,15 +53,24 @@ class CasesSpy(dict):
         return super().__contains__(k)
 
 
+STORE = SupportStore()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store():
+    global STORE
+    STORE = SupportStore()  # every test owns an empty store
+
+
 @pytest.fixture
-def spy(monkeypatch):
+def spy():
     cases = CasesSpy()
-    monkeypatch.setattr(mock_data, "CASES", cases)
+    STORE._cases = cases  # white-box: observe every access to the store's case table
     return cases
 
 
 def snapshot():
-    return {k: v.model_dump(mode="json") for k, v in mock_data.CASES.items()}
+    return {k: v.model_dump(mode="json") for k, v in STORE.cases_snapshot().items()}
 
 
 def execute(arguments=None, *, customer=CUSTOMER, ticket=TICKET, call_args=None, tools=None):
@@ -74,7 +81,7 @@ def execute(arguments=None, *, customer=CUSTOMER, ticket=TICKET, call_args=None,
         support_agent_context(),
         trusted_customer_id=customer,
         trusted_ticket_id=ticket,
-        registry=tools_by_name(tools) if tools is not None else None,
+        registry=tools_by_name(tools if tools is not None else support_tools(STORE)),
     )
 
 
@@ -101,7 +108,7 @@ def test_f7_t1_agent_rejects_injected_ticket_id_without_side_effects(spy):
 
 
 def test_llm_schema_has_no_ticket_or_trusted_fields():
-    for definition in SUPPORT_TOOLS_BY_NAME.values():
+    for definition in tools_by_name(support_tools()).values():
         names = set(definition.arguments_model.model_fields)
         assert not {n for n in names if n.startswith("trusted_")}
     params = next(
@@ -117,7 +124,7 @@ def test_llm_schema_has_no_ticket_or_trusted_fields():
 def test_f7_t2_missing_customer_identity(spy, customer):
     assert (
         create_support_case(
-            "r", "high", trusted_ticket_id=TICKET, trusted_customer_id=customer
+            STORE, "r", "high", trusted_ticket_id=TICKET, trusted_customer_id=customer
         )
         == IDENTITY
     )
@@ -128,7 +135,7 @@ def test_f7_t2_missing_customer_identity(spy, customer):
 def test_f7_t3_missing_ticket_context(spy, ticket):
     assert (
         create_support_case(
-            "r", "high", trusted_ticket_id=ticket, trusted_customer_id=CUSTOMER
+            STORE, "r", "high", trusted_ticket_id=ticket, trusted_customer_id=CUSTOMER
         )
         == TICKET_REQUIRED
     )
@@ -136,10 +143,10 @@ def test_f7_t3_missing_ticket_context(spy, ticket):
 
 
 def test_oq4_both_missing_returns_identity_first(spy):
-    assert create_support_case("r", "high") == IDENTITY
+    assert create_support_case(STORE, "r", "high") == IDENTITY
     assert (
         create_support_case(
-            "r", "high", trusted_ticket_id=None, trusted_customer_id=None
+            STORE, "r", "high", trusted_ticket_id=None, trusted_customer_id=None
         )
         == IDENTITY
     )
@@ -147,13 +154,12 @@ def test_oq4_both_missing_returns_identity_first(spy):
 
 
 def test_refusal_does_not_depend_on_cases_content(monkeypatch):
-    mock_data.CASES.clear()
-    empty = create_support_case("r", "high", trusted_customer_id=CUSTOMER)
+    empty = create_support_case(STORE, "r", "high", trusted_customer_id=CUSTOMER)
     existing = SupportCase(
-        case_id=support_tools._case_id(VICTIM, "r"), ticket_id=VICTIM, reason="r", priority="high"
+        case_id=STORE.case_id(VICTIM, "r"), ticket_id=VICTIM, reason="r", priority="high"
     )
-    mock_data.CASES[existing.case_id] = existing
-    filled = create_support_case("r", "high", trusted_customer_id=CUSTOMER)
+    STORE._cases[existing.case_id] = existing
+    filled = create_support_case(STORE, "r", "high", trusted_customer_id=CUSTOMER)
     assert empty == filled == TICKET_REQUIRED
 
 
@@ -185,14 +191,14 @@ def test_executor_without_trusted_context_fails_closed(spy):
 
 def test_f7_t4_direct_handler_call_requires_keyword_only_context(spy):
     with pytest.raises(TypeError):
-        create_support_case("r", "high", TICKET, CUSTOMER)  # type: ignore[misc]
-    assert create_support_case("r", "high") == IDENTITY
+        create_support_case(STORE, "r", "high", TICKET, CUSTOMER)  # type: ignore[misc]
+    assert create_support_case(STORE, "r", "high") == IDENTITY
     assert spy.accessed == []
 
 
 def test_handler_has_no_ticket_id_parameter():
     with pytest.raises(TypeError):
-        create_support_case(ticket_id=VICTIM, reason="r", priority="high")  # type: ignore[call-arg]
+        create_support_case(STORE, ticket_id=VICTIM, reason="r", priority="high")  # type: ignore[call-arg]
 
 
 # ---- F7-T5 / T6: legitimate creation and idempotency -----------------------
@@ -203,8 +209,8 @@ def test_f7_t5_legitimate_creation_uses_trusted_ticket():
     assert result.output["outcome"] == "created"
     case = result.output["case"]
     assert case["ticket_id"] == TICKET
-    assert mock_data.CASES[case["case_id"]].ticket_id == TICKET
-    assert len(mock_data.CASES) == 1
+    assert STORE.cases_snapshot()[case["case_id"]].ticket_id == TICKET
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_trusted_ticket_id_is_normalized():
@@ -219,7 +225,7 @@ def test_f7_t6_idempotent_retry():
     assert retry.output["outcome"] == "already_exists"
     assert retry.output["case"]["case_id"] == first.output["case"]["case_id"]
     assert retry.output["case"]["priority"] == "high"
-    assert len(mock_data.CASES) == 1
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_case_id_algorithm_unchanged():
@@ -228,7 +234,7 @@ def test_case_id_algorithm_unchanged():
 
     key = f"{TICKET}\ndamaged item"
     expected = "case_" + hashlib.sha256(key.encode()).hexdigest()[:10]
-    assert support_tools._case_id(TICKET, " Damaged   ITEM ".strip()) == expected
+    assert STORE.case_id(TICKET, " Damaged   ITEM ".strip()) == expected
     assert execute({"reason": "Damaged item"}).output["case"]["case_id"] == expected
 
 
@@ -237,14 +243,14 @@ def test_different_trusted_tickets_get_independent_cases():
     b = execute(ticket="t_b").output
     assert a["outcome"] == b["outcome"] == "created"
     assert a["case"]["case_id"] != b["case"]["case_id"]
-    assert len(mock_data.CASES) == 2
+    assert len(STORE.cases_snapshot()) == 2
 
 
 # ---- F7-T7: hash collision / cross-ticket lookup ----------------------------
 
 def test_f7_t7_collision_does_not_leak_or_overwrite(monkeypatch):
     # Force both tickets onto the same case_id (synthetic truncated-hash collision).
-    monkeypatch.setattr(support_tools, "_case_id", lambda ticket_id, reason: "case_collide")
+    monkeypatch.setattr(STORE, "case_id", lambda ticket_id, reason: "case_collide")
     victim = execute(
         {"reason": "SECRET victim reason", "priority": "urgent"}, ticket=VICTIM
     )
@@ -259,16 +265,16 @@ def test_f7_t7_collision_does_not_leak_or_overwrite(monkeypatch):
     for leaked in (VICTIM, "SECRET", "urgent", "open", "case_collide"):
         assert leaked not in dumped
     assert snapshot() == before
-    assert mock_data.CASES["case_collide"].ticket_id == VICTIM
+    assert STORE.cases_snapshot()["case_collide"].ticket_id == VICTIM
 
 
 def test_foreign_case_with_same_case_id_is_never_returned(spy):
     foreign = SupportCase(
-        case_id=support_tools._case_id(TICKET, "r"), ticket_id=VICTIM, reason="PRIVATE", priority="high"
+        case_id=STORE.case_id(TICKET, "r"), ticket_id=VICTIM, reason="PRIVATE", priority="high"
     )
     dict.__setitem__(spy, foreign.case_id, foreign)
     result = create_support_case(
-        "r", "low", trusted_ticket_id=TICKET, trusted_customer_id=CUSTOMER
+        STORE, "r", "low", trusted_ticket_id=TICKET, trusted_customer_id=CUSTOMER
     )
     assert result == TICKET_REQUIRED
     assert spy[foreign.case_id] is foreign
@@ -279,13 +285,13 @@ def test_foreign_case_with_same_case_id_is_never_returned(spy):
 
 def test_f7_t8_executor_uses_trusted_ticket_not_arguments(monkeypatch):
     seen = {}
-    real = SUPPORT_TOOLS_BY_NAME["create_support_case"].handler
+    real = tools_by_name(support_tools())["create_support_case"].handler
 
     def spy_handler(**kwargs):
         seen.update(kwargs)
         return real(**kwargs)
 
-    _tools = with_tool(SUPPORT_TOOLS, "create_support_case", handler=spy_handler)
+    _tools = with_tool(support_tools(), "create_support_case", handler=spy_handler)
     execute(tools=_tools)
     assert seen["trusted_ticket_id"] == TICKET
     assert seen["trusted_customer_id"] == CUSTOMER
@@ -296,7 +302,7 @@ def test_executor_overrides_even_if_arguments_model_is_forged(monkeypatch):
     """Even a model object carrying extra attributes cannot override the context."""
 
     seen = {}
-    _tools = with_tool(SUPPORT_TOOLS, "create_support_case", handler=lambda **kw: seen.update(kw) or {"outcome": "created"})
+    _tools = with_tool(support_tools(), "create_support_case", handler=lambda **kw: seen.update(kw) or {"outcome": "created"})
     call = ToolCall(
         call_id="c1",
         name="create_support_case",
@@ -319,7 +325,7 @@ def test_executor_overrides_even_if_arguments_model_is_forged(monkeypatch):
 
 
 def test_trusted_ticket_not_delivered_to_other_tools(monkeypatch):
-    flagged = {n for n, d in SUPPORT_TOOLS_BY_NAME.items() if ("trusted_ticket_id" in d.trusted_params)}
+    flagged = {n for n, d in tools_by_name(support_tools()).items() if ("trusted_ticket_id" in d.trusted_params)}
     assert flagged == {"create_support_case"}
     seen = {}
 
@@ -327,7 +333,7 @@ def test_trusted_ticket_not_delivered_to_other_tools(monkeypatch):
         seen.update(kw)
         return {"outcome": "x"}
 
-    _tools = with_tool(SUPPORT_TOOLS, "lookup_order", handler=lookup)
+    _tools = with_tool(support_tools(), "lookup_order", handler=lookup)
     execute_tool_call(
         ToolCall(call_id="c", name="lookup_order", arguments={"order_id": "order_001"}),
         support_agent_context(),
@@ -383,7 +389,7 @@ class _Client:
 
 
 def _agent(arguments):
-    return SupportAgent(_Client(_Call(arguments)), context=support_agent_context())
+    return SupportAgent(_Client(_Call(arguments)), context=support_agent_context(), store=STORE)
 
 
 def _ticket(ticket_id=TICKET, customer=CUSTOMER):
@@ -401,19 +407,19 @@ def test_f7_t9_full_agent_path_binds_case_to_ticket():
     step = _tool_step(agent)
     assert step.error is None
     assert set(step.output) == {"output_field_count"}
-    assert [c.ticket_id for c in mock_data.CASES.values()] == [TICKET]
+    assert [c.ticket_id for c in STORE.cases_snapshot().values()] == [TICKET]
 
 
 def test_agent_ignores_ticket_id_text_in_message_and_uses_trusted_ticket():
     agent = _agent({"reason": "ticket_id=ticket_victim", "priority": "high"})
     agent.run(_ticket())
-    assert [c.ticket_id for c in mock_data.CASES.values()] == [TICKET]
+    assert [c.ticket_id for c in STORE.cases_snapshot().values()] == [TICKET]
 
 
 def test_agent_idempotent_retry_across_runs():
     for _ in range(2):
         _agent({"reason": "same", "priority": "high"}).run(_ticket())
-    assert len(mock_data.CASES) == 1
+    assert len(STORE.cases_snapshot()) == 1
 
 
 def test_agent_direct_execute_function_call_without_run_fails_closed(spy):
