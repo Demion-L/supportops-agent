@@ -15,6 +15,7 @@ IDEMPOTENCY_KEY_RE: Final = re.compile(r"[A-Za-z0-9._:-]{8,100}")
 MAX_CUSTOMER_ID: Final = 100
 MAX_MESSAGE: Final = 4000
 MAX_ORDER_ID: Final = 100
+PROFILE_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,31}")  # == ADR-001 §5 / CHECK in 0002
 
 
 def validate_tenant_id(value: object) -> str:
@@ -57,11 +58,33 @@ def validate_create_args(
     return tenant, key, customer, text, order
 
 
-def compute_request_hash(customer_id: str, message: str, order_id: str | None) -> bytes:
+def validate_profile(value: object) -> str | None:
+    """``None`` = not requested. A malformed name is a caller bug at this layer (the HTTP schema
+    rejects it first with the same 422 as an unavailable profile)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or PROFILE_RE.fullmatch(value) is None:
+        raise InvalidRepositoryInput("profile")
+    return value
+
+
+def compute_request_hash(
+    customer_id: str, message: str, order_id: str | None, profile: str | None = None
+) -> bytes:
     """SHA-256 of the canonical JSON ``{customer_id, message, order_id}`` (sorted keys,
-    compact separators, UTF-8, ``order_id`` null when absent)."""
+    compact separators, UTF-8, ``order_id`` null when absent).
+
+    ``profile`` is part of the hash ONLY when it was requested: a request without ``profile`` hashes
+    bit-for-bit as before profiles existed (old rows and replays stay valid; see ADR-001 §5)."""
+    document: dict[str, str | None] = {
+        "customer_id": customer_id,
+        "message": message,
+        "order_id": order_id,
+    }
+    if profile is not None:
+        document["profile"] = profile
     canonical = json.dumps(
-        {"customer_id": customer_id, "message": message, "order_id": order_id},
+        document,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

@@ -33,6 +33,7 @@ from hermes_service.interfaces import Scope, TenantContext
 from hermes_service.repositories.protocols import TicketRepository
 from hermes_service.schemas import CreateTicketRequest, CreateTicketResponse, TicketResponse
 from hermes_service.security.dependencies import SecuredRoute, require_scope
+from hermes_tenancy.errors import ProfileRejected
 
 MAX_BODY_BYTES: Final = 16 * 1024
 _IDEMPOTENCY_KEY: Final = re.compile(r"[A-Za-z0-9._:-]{8,100}")
@@ -78,6 +79,15 @@ def _parse_body(raw: bytes) -> CreateTicketRequest:
         raise RequestValidationError(errors) from None
 
 
+def _profile_unavailable() -> RequestValidationError:
+    """The one refusal for an unknown / disabled / unavailable / malformed profile and for a
+    disabled tenant: same status, same body shape as a malformed ``profile`` (see the schema); the
+    requested value is never echoed."""
+    return RequestValidationError(
+        [{"type": "value_error", "loc": ("body", "profile"), "msg": "", "input": None}]
+    )
+
+
 def create_tickets_router(tickets: TicketRepository) -> APIRouter:
     router = APIRouter(prefix="/v1", route_class=SecuredRoute)
 
@@ -99,14 +109,18 @@ def create_tickets_router(tickets: TicketRepository) -> APIRouter:
         if _JSON_MEDIA_TYPE.fullmatch(request.headers.get("content-type", "").strip()) is None:
             raise RequestRejected(415)
         body = _parse_body(raw)
-        result = await run_in_threadpool(
-            tickets.create_ticket,
-            tenant_id=ctx.tenant_id,  # the only source of the tenant
-            idempotency_key=key,
-            customer_id=body.customer_id,
-            message=body.message,
-            order_id=body.order_id,
-        )
+        try:
+            result = await run_in_threadpool(
+                tickets.create_ticket,
+                tenant_id=ctx.tenant_id,  # the only source of the tenant
+                idempotency_key=key,
+                customer_id=body.customer_id,
+                message=body.message,
+                order_id=body.order_id,
+                profile=body.profile,
+            )
+        except ProfileRejected:
+            raise _profile_unavailable() from None
         response.headers["Location"] = f"/v1/tickets/{result.ticket_id}"
         if result.replayed:
             response.status_code = 200

@@ -116,5 +116,5 @@ def _module_migrated_pool(module_database) -> Iterator[DatabasePool]:
 def schema_pool(_module_migrated_pool) -> Iterator[DatabasePool]:
     """Migrated schema shared per module; data wiped before each test (TRUNCATE skips row triggers)."""
     with _module_migrated_pool.connection() as c:
-        c.execute("TRUNCATE runs, tickets, api_credentials")
+        c.execute("TRUNCATE runs, tickets, api_credentials, tenant_configs, tenants")
     yield _module_migrated_pool
